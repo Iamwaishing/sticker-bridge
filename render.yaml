@@ -7,3 +7,5 @@ services:
     envVars:
       - key: JOB_TTL_SECONDS
         value: "1800"
+      - key: MAX_WORKERS
+        value: "1"

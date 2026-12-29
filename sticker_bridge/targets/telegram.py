@@ -67,7 +67,8 @@ class TelegramTarget(BaseTarget):
 
         warnings: list[str] = []
         total = len(downloaded_items)
-        sem = asyncio.Semaphore(min(4, os.cpu_count() or 2))
+        max_workers = int(os.getenv("MAX_WORKERS") or min(4, os.cpu_count() or 2))
+        sem = asyncio.Semaphore(max(1, max_workers))
         completed = 0
 
         async def _encode_one(idx: int, item: StickerItem, src_path: Path) -> tuple[int, StickerItem, EncodedSticker]:
