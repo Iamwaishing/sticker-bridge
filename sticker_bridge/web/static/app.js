@@ -1,6 +1,5 @@
 (() => {
-  const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.5";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.6";
   const isIOS =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -76,7 +75,6 @@
     inputFiles: $("input-files"),
     btnPaste: $("btn-paste"),
     btnFetch: $("btn-fetch"),
-    btnDemo: $("btn-demo"),
     fetchError: $("fetch-error"),
 
     sectionPack: $("section-pack"),
@@ -324,11 +322,6 @@
       el.inputUrl.focus();
       showToast("請長按輸入框貼上連結");
     }
-  });
-
-  el.btnDemo.addEventListener("click", () => {
-    el.inputUrl.value = DEMO_URL;
-    fetchPackFromUrl(DEMO_URL);
   });
 
   el.btnFetch.addEventListener("click", () => {
