@@ -19,7 +19,7 @@ def test_health_and_pwa_assets(monkeypatch):
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "ok"
-        assert body["version"] == "0.2.6"
+        assert body["version"] == "0.3.0"
         assert body["auth_required"] is False
         assert body["telegram_enabled"] is False
         assert body["signal_enabled"] is False
@@ -40,7 +40,7 @@ def test_health_and_pwa_assets(monkeypatch):
         upd = tc.get("/api/check-update", params={"client_version": "0.1.0"})
         assert upd.status_code == 200
         assert upd.json()["client_outdated"] is True
-        assert upd.json()["current_version"] == "0.2.6"
+        assert upd.json()["current_version"] == "0.3.0"
 
 
 def test_app_password_lock_flow(monkeypatch):
@@ -195,3 +195,93 @@ def test_signed_download_token_when_password_enabled(monkeypatch):
         ok_inline = tc.get(art["open_url"])
         assert ok_inline.status_code == 200
         assert "inline" in ok_inline.headers.get("content-disposition", "").lower()
+
+
+def test_batch_convert_multiple_urls_and_zip_bundle(monkeypatch, tmp_path):
+    import zipfile
+    from sticker_bridge.sources.local import LocalSource
+    import sticker_bridge.web.app as web_app
+
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+
+    pack_dirs = {}
+    for slug, title, color in [
+        ("pack-alpha", "Alpha Pack", (220, 80, 90, 255)),
+        ("pack-beta", "Beta Pack", (60, 170, 120, 255)),
+    ]:
+        pdir = tmp_path / slug
+        pdir.mkdir()
+        paths = []
+        for i in range(3):
+            p = pdir / f"{i + 1:02d}.png"
+            Image.new("RGBA", (180, 180), color).save(p, format="PNG")
+            paths.append(p)
+        pack_dirs[f"https://e.kakao.com/t/{slug}"] = LocalSource.build_pack_from_paths(
+            paths, title=title, author="BatchTester", pack_id=slug
+        )
+
+    async def fake_fetch(url: str, source_hint: str | None = None):
+        if url in pack_dirs:
+            return pack_dirs[url]
+        raise ValueError("找不到該貼圖包")
+
+    monkeypatch.setattr(web_app, "fetch_sticker_pack", fake_fetch)
+
+    with TestClient(app) as tc:
+        resp = tc.post(
+            "/api/convert-batch",
+            json={
+                "urls": [
+                    "https://e.kakao.com/t/pack-alpha",
+                    "https://e.kakao.com/t/pack-beta",
+                    "https://e.kakao.com/t/pack-alpha",  # duplicate should be ignored
+                    "https://e.kakao.com/t/non-existent",  # should produce warning, not fail batch
+                ],
+                "force_static": True,
+            },
+        )
+        assert resp.status_code == 200
+        job_id = resp.json()["job_id"]
+
+        status = None
+        for _ in range(80):
+            jr = tc.get(f"/api/jobs/{job_id}")
+            assert jr.status_code == 200
+            status = jr.json()
+            if status["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.1)
+
+        assert status is not None
+        assert status["status"] == "completed", status.get("error")
+        wa = status["results"]["whatsapp"]
+        assert wa["success"] is True
+        assert wa["stats"]["batch"] is True
+        assert wa["stats"]["pack_count"] == 2
+        assert wa["stats"]["failed_count"] == 1
+        assert wa["sticker_count"] == 6
+        assert len(wa["warnings"]) == 1
+
+        arts = wa["artifacts"]
+        assert arts[0]["kind"] == "batch_zip"
+        assert arts[0]["filename"] == "sticker-bridge-batch-2packs.zip"
+        individual = [a for a in arts if a["kind"] == "wastickers"]
+        assert len(individual) == 2
+
+        zip_resp = tc.get(arts[0]["download_url"])
+        assert zip_resp.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+            names = zf.namelist()
+            assert len(names) == 2
+            assert all(n.endswith(".wastickers") for n in names)
+            # Verify each .wastickers inside the batch ZIP is itself valid
+            for inner_name in names:
+                with zipfile.ZipFile(io.BytesIO(zf.read(inner_name))) as inner_zf:
+                    inner_files = set(inner_zf.namelist())
+                    assert {"title.txt", "author.txt", "cover.png", "01.webp"}.issubset(inner_files)
+
+        # Individual .wastickers links also work
+        for ind in individual:
+            r_ind = tc.get(ind["download_url"])
+            assert r_ind.status_code == 200
+            assert len(r_ind.content) > 100

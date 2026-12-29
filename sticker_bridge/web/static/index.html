@@ -14,9 +14,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=0.2.6" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.3.0" />
 </head>
-<body data-app-version="0.2.6">
+<body data-app-version="0.3.0">
   <!-- Password Unlock Gate -->
   <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
     <form id="lock-form" class="lock-card">
@@ -45,7 +45,7 @@
           <div class="brand-copy">
             <div class="brand-title-row">
               <span class="brand-name">Sticker Bridge</span>
-              <span class="ver-pill" id="header-ver">v0.2.6</span>
+              <span class="ver-pill" id="header-ver">v0.3.0</span>
             </div>
             <span class="brand-sub">Kakao → WhatsApp</span>
           </div>
@@ -83,7 +83,7 @@
       <section class="hero-card" aria-label="貼圖來源輸入">
         <div class="hero-head">
           <h1>Kakao 貼圖轉 WhatsApp</h1>
-          <p class="hero-desc">貼上 Kakao 連結或從手機選圖，自動轉成 512×512 動態貼圖包。</p>
+          <p class="hero-desc">貼上單條或多條連結（每行一條），自動轉成 512×512 動態貼圖包。</p>
         </div>
 
         <div class="source-tabs" role="tablist" aria-label="來源方式">
@@ -91,19 +91,29 @@
           <button type="button" id="tab-upload" class="tab-btn" role="tab" aria-selected="false">手機選圖</button>
         </div>
 
-        <!-- URL Panel -->
+        <!-- URL Panel (supports single URL or multi-line batch URLs) -->
         <div id="panel-url" class="input-panel">
-          <label for="input-url" class="sr-only">Kakao 貼圖網址</label>
+          <label for="input-url" class="sr-only">Kakao 貼圖網址（可貼多條）</label>
           <div class="url-capsule">
-            <input
+            <textarea
               id="input-url"
-              type="url"
+              rows="1"
               inputmode="url"
               autocomplete="off"
               spellcheck="false"
-              placeholder="貼上 e.kakao.com/t/..."
-            />
+              placeholder="貼上 1 條或多條 e.kakao.com/t/...（每行一條）"
+            ></textarea>
             <button type="button" id="btn-paste" class="btn-inline-paste">貼上</button>
+          </div>
+          <div id="batch-bar" class="batch-bar hidden">
+            <div class="batch-left">
+              <span id="batch-count-pill" class="badge badge-anim">批量 2 套</span>
+              <button type="button" id="btn-clear-urls" class="text-btn">清空</button>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="chk-batch-static" />
+              <span>只轉靜態</span>
+            </label>
           </div>
           <div class="cta-stack">
             <button type="button" id="btn-fetch" class="btn-primary">
@@ -191,7 +201,7 @@
       <!-- Version & Update Check Footer -->
       <footer class="app-footer">
         <div class="footer-meta">
-          <span id="footer-version">Sticker Bridge v0.2.6</span>
+          <span id="footer-version">Sticker Bridge v0.3.0</span>
           <span id="footer-status" class="footer-status"></span>
         </div>
         <button type="button" id="btn-check-update" class="btn-check-update">
@@ -217,6 +227,6 @@
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=0.2.6"></script>
+  <script src="/static/app.js?v=0.3.0"></script>
 </body>
 </html>

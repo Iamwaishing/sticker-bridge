@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from sticker_bridge import __version__
-from sticker_bridge.models import StickerPack, TargetExportResult
+from sticker_bridge.models import ExportArtifact, StickerPack, TargetExportResult
 from sticker_bridge.registry import (
     convert_sticker_pack,
     fetch_sticker_pack,
@@ -216,6 +217,11 @@ class ConvertRequest(BaseModel):
     signal_upload: bool = False
     signal_uuid: str | None = None
     signal_password: str | None = None
+
+
+class BatchConvertRequest(BaseModel):
+    urls: list[str] = Field(..., min_length=1, max_length=30)
+    force_static: bool = False
 
 
 def _get_build_sha() -> str:
@@ -499,6 +505,184 @@ async def api_convert(req: ConvertRequest) -> dict[str, Any]:
             job.message = f"轉換失敗：{exc}"
 
     asyncio.create_task(_run_job())
+    return {"job_id": job_id, "status": job.status}
+
+
+@app.post("/api/convert-batch", dependencies=[Depends(require_auth)])
+async def api_convert_batch(req: BatchConvertRequest) -> dict[str, Any]:
+    """Convert multiple sticker pack URLs sequentially and bundle all .wastickers into one ZIP."""
+    _cleanup_expired()
+
+    seen: set[str] = set()
+    clean_urls: list[str] = []
+    for raw in req.urls:
+        u = (raw or "").strip()
+        if u and u not in seen:
+            seen.add(u)
+            clean_urls.append(u)
+
+    if not clean_urls:
+        raise HTTPException(status_code=400, detail="請提供至少一條貼圖網址。")
+    if len(clean_urls) > 30:
+        raise HTTPException(status_code=400, detail="每次批量轉換最多支援 30 套貼圖。")
+
+    job_id = uuid.uuid4().hex[:12]
+    work_dir = JOBS_ROOT / job_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    total_packs = len(clean_urls)
+    job = ConversionJob(
+        job_id=job_id,
+        created_at=time.time(),
+        work_dir=work_dir,
+        status="running",
+        stage="batch",
+        current=0,
+        total=total_packs * 100,
+        pack_title=f"批量轉換（{total_packs} 套）",
+        message=f"準備批量轉換 {total_packs} 套貼圖...",
+    )
+    _JOBS[job_id] = job
+
+    async def _run_batch_job() -> None:
+        used_names: set[str] = set()
+        wastickers_artifacts: list[ExportArtifact] = []
+        warnings: list[str] = []
+        ok_packs = 0
+        failed_packs = 0
+        total_stickers = 0
+        any_animated = False
+        max_kb = 0.0
+
+        for idx, url in enumerate(clean_urls, start=1):
+            pack_base = (idx - 1) * 100
+            job.current = pack_base + 5
+            job.message = f"第 {idx}/{total_packs} 套：正在讀取貼圖資訊..."
+            sub_dir = work_dir / f"pack_{idx:02d}"
+            sub_dir.mkdir(parents=True, exist_ok=True)
+
+            try:
+                pack = await fetch_sticker_pack(url)
+
+                def _sub_progress(
+                    stage: str,
+                    cur: int,
+                    tot: int,
+                    msg: str,
+                    *,
+                    _base: int = pack_base,
+                    _idx: int = idx,
+                    _title: str = pack.title,
+                ) -> None:
+                    frac = (cur / tot) if tot > 0 else 0.0
+                    if stage == "whatsapp":
+                        sub_pct = 45 + int(frac * 50)
+                    else:
+                        sub_pct = 10 + int(frac * 35)
+                    job.current = _base + min(95, sub_pct)
+                    job.message = f"第 {_idx}/{total_packs} 套（{_title}）：{msg}"
+
+                res_map = await convert_sticker_pack(
+                    pack=pack,
+                    target_names=["whatsapp"],
+                    output_dir=sub_dir,
+                    options=TargetOptions(force_static=req.force_static),
+                    on_progress=_sub_progress,
+                )
+                wa_res = res_map.get("whatsapp")
+                if not wa_res or not wa_res.success:
+                    raise RuntimeError((wa_res.error if wa_res else None) or "WhatsApp 轉換失敗")
+
+                pack_wa_files = [a for a in wa_res.artifacts if a.kind == "wastickers" and a.path.exists()]
+                if not pack_wa_files:
+                    raise RuntimeError("未產生 .wastickers 檔案")
+
+                for part_idx, art in enumerate(pack_wa_files, start=1):
+                    candidate = art.filename
+                    if candidate in used_names:
+                        stem = Path(candidate).stem
+                        suffix = Path(candidate).suffix
+                        n = 2
+                        while f"{stem}_{n}{suffix}" in used_names:
+                            n += 1
+                        candidate = f"{stem}_{n}{suffix}"
+                    used_names.add(candidate)
+
+                    dest = work_dir / candidate
+                    shutil.move(str(art.path), str(dest))
+                    part_suffix = f"（第 {part_idx} 部分）" if len(pack_wa_files) > 1 else ""
+                    wastickers_artifacts.append(
+                        ExportArtifact(
+                            label=f"{pack.title}{part_suffix} (.wastickers)",
+                            filename=candidate,
+                            path=dest,
+                            mime_type="application/octet-stream",
+                            size_bytes=dest.stat().st_size,
+                            kind="wastickers",
+                        )
+                    )
+
+                ok_packs += 1
+                total_stickers += wa_res.sticker_count
+                any_animated = any_animated or wa_res.is_animated
+                max_kb = max(max_kb, float((wa_res.stats or {}).get("max_kb", 0)))
+                for w in wa_res.warnings:
+                    warnings.append(f"[{pack.title}] {w}")
+            except Exception as exc:
+                failed_packs += 1
+                warnings.append(f"第 {idx} 條連結失敗（{url}）：{exc}")
+            finally:
+                shutil.rmtree(sub_dir, ignore_errors=True)
+
+            job.current = idx * 100
+
+        if not wastickers_artifacts:
+            job.status = "failed"
+            job.error = "\n".join(warnings) or "所有貼圖連結都轉換失敗。"
+            job.message = "批量轉換失敗"
+            return
+
+        zip_name = f"sticker-bridge-batch-{ok_packs}packs.zip"
+        zip_path = work_dir / zip_name
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            for art in wastickers_artifacts:
+                zf.write(art.path, arcname=art.filename)
+
+        batch_artifact = ExportArtifact(
+            label=f"下載全部 {ok_packs} 套 WhatsApp 貼圖包 (.zip)",
+            filename=zip_name,
+            path=zip_path,
+            mime_type="application/zip",
+            size_bytes=zip_path.stat().st_size,
+            kind="batch_zip",
+        )
+
+        job.results = {
+            "whatsapp": TargetExportResult(
+                target="whatsapp",
+                success=True,
+                sticker_count=total_stickers,
+                is_animated=any_animated,
+                artifacts=[batch_artifact, *wastickers_artifacts],
+                warnings=warnings,
+                stats={
+                    "batch": True,
+                    "pack_count": ok_packs,
+                    "failed_count": failed_packs,
+                    "total_urls": total_packs,
+                    "max_kb": round(max_kb, 1),
+                },
+            )
+        }
+        job.current = job.total
+        job.status = "completed"
+        job.message = (
+            f"批量轉換完成！成功 {ok_packs} / {total_packs} 套"
+            if failed_packs
+            else f"全部 {ok_packs} 套轉換並打包完成！"
+        )
+
+    asyncio.create_task(_run_batch_job())
     return {"job_id": job_id, "status": job.status}
 
 
