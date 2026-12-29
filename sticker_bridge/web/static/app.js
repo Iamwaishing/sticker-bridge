@@ -1,6 +1,6 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.3";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.4";
   const isIOS =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -46,7 +46,6 @@
     authenticated: true,
     buildSha: "",
     cachedFiles: new Map(),
-    activeSheetArtifact: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -105,14 +104,6 @@
     stickyBar: $("sticky-bar"),
     stickyCount: $("sticky-count"),
     btnConvert: $("btn-convert"),
-
-    openSheet: $("open-sheet"),
-    btnCloseSheet: $("btn-close-sheet"),
-    openSheetTitle: $("open-sheet-title"),
-    openSheetFrame: $("open-sheet-frame"),
-    btnSheetShare: $("btn-sheet-share"),
-    linkSheetExternal: $("link-sheet-external"),
-
     toast: $("toast"),
   };
 
@@ -290,7 +281,6 @@
       sessionStorage.clear();
     } catch {}
     clearInterval(state.pollTimer);
-    closePreviewSheet();
     state.pack = null;
     state.selected.clear();
     state.cachedFiles.clear();
@@ -555,49 +545,6 @@
     state.pollTimer = setInterval(tick, 800);
   }
 
-  function openPreviewSheet(art) {
-    state.activeSheetArtifact = art;
-    el.openSheetTitle.textContent = art.filename;
-    el.linkSheetExternal.href = art.download_url;
-    el.openSheetFrame.src = art.open_url || art.download_url;
-    el.openSheet.classList.remove("hidden");
-    document.body.style.overflow = "hidden";
-  }
-
-  function closePreviewSheet() {
-    if (!el.openSheet.classList.contains("hidden")) {
-      el.openSheet.classList.add("hidden");
-    }
-    el.openSheetFrame.src = "about:blank";
-    state.activeSheetArtifact = null;
-    document.body.style.overflow = "";
-  }
-
-  el.btnCloseSheet.addEventListener("click", closePreviewSheet);
-
-  el.btnSheetShare.addEventListener("click", async () => {
-    const art = state.activeSheetArtifact;
-    if (!art) return;
-    const orig = el.btnSheetShare.textContent;
-    el.btnSheetShare.disabled = true;
-    el.btnSheetShare.textContent = "準備檔案中...";
-    let file = state.cachedFiles.get(art.download_url);
-    if (!file) {
-      file = await prefetchArtifactFile(art);
-    }
-    el.btnSheetShare.disabled = false;
-    el.btnSheetShare.textContent = orig;
-    if (file && typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-      try {
-        await navigator.share({ files: [file] });
-        return;
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-      }
-    }
-    triggerSafeDownload(art);
-  });
-
   async function prefetchArtifactFile(art) {
     try {
       const resp = await fetch(art.download_url, { cache: "no-store" });
@@ -688,6 +635,7 @@
     actionsWrap.className = "result-actions";
 
     const supportsFileShare = typeof navigator.share === "function" && typeof File !== "undefined";
+    const isLegacyIOSIcon = isIOS && isStandalone && !window.location.pathname.startsWith("/app");
 
     (res.artifacts || []).forEach((art) => {
       const isPrimaryWastickers = art.kind === "wastickers";
@@ -697,24 +645,20 @@
           prefetchArtifactFile(art);
         }
 
-        const primaryBtn = document.createElement("button");
-        primaryBtn.type = "button";
-        primaryBtn.className = "action-link action-wa";
+        const primaryLink = document.createElement("a");
+        primaryLink.className = "action-link action-wa";
+        primaryLink.href = art.download_url;
+        primaryLink.download = art.filename;
+        primaryLink.target = "_blank";
+        primaryLink.rel = "noopener";
         const btnText = isIOS
           ? art.label.replace("下載 WhatsApp 貼圖包", "在 Sticker Maker 開啟")
           : art.label;
-        primaryBtn.innerHTML = `
+        primaryLink.innerHTML = `
           <span class="action-label">${escapeHtml(btnText)}</span>
           <span class="action-meta">${formatSize(art.size_bytes)}</span>
         `;
-        primaryBtn.addEventListener("click", () => {
-          if (isIOS) {
-            openPreviewSheet(art);
-          } else {
-            triggerSafeDownload(art);
-          }
-        });
-        actionsWrap.appendChild(primaryBtn);
+        actionsWrap.appendChild(primaryLink);
 
         if (supportsFileShare) {
           const shareBtn = document.createElement("button");
@@ -754,12 +698,21 @@
 
     card.appendChild(actionsWrap);
 
-    const tip = document.createElement("p");
-    tip.className = "result-tip";
-    tip.textContent = isIOS
-      ? "按綠色掣會喺內置預覽框載入「在『Sticker Maker』開啟」（頂部有「← 返回」掣唔會卡死）；亦可改按「儲存至檔案」後由檔案 App 打開。"
-      : "下載 .wastickers 檔案後，用「Sticker Maker」（Viko & Co）開啟即可加入 WhatsApp。";
-    card.appendChild(tip);
+    if (isIOS && isStandalone) {
+      const notice = document.createElement("div");
+      notice.className = "result-notice";
+      notice.innerHTML = isLegacyIOSIcon
+        ? "<strong>iPhone 主畫面小提示：</strong>長按上方綠色掣即可彈出「在『Sticker Maker』開啟」而唔會卡死；如果想直接撳落去都有原生返回／「完成」掣，請刪除舊主畫面圖示，再用 Safari 重新「加入主畫面」一次。"
+        : "<strong>iPhone 提示：</strong>如直接撳綠色掣彈全螢幕，可以從螢幕最左邊向右掃返上一頁，或長按綠色掣直接彈出「在『Sticker Maker』開啟」。";
+      card.appendChild(notice);
+    } else {
+      const tip = document.createElement("p");
+      tip.className = "result-tip";
+      tip.textContent = isIOS
+        ? "點按綠色掣會問你「要下載嗎？」，下載後點右上角下載箭咀即可一鍵「在『Sticker Maker』開啟」。"
+        : "下載 .wastickers 檔案後，用「Sticker Maker」（Viko & Co）開啟即可加入 WhatsApp。";
+      card.appendChild(tip);
+    }
 
     if (res.warnings && res.warnings.length) {
       const warn = document.createElement("div");

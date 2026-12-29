@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#F7F6F2" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Sticker Bridge" />
   <meta name="description" content="手機直接將 Kakao 等貼圖轉換成 WhatsApp 動態貼圖包（.wastickers）。" />
@@ -15,9 +14,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=0.2.3" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.2.4" />
 </head>
-<body data-app-version="0.2.3">
+<body data-app-version="0.2.4">
   <!-- Password Unlock Gate -->
   <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
     <form id="lock-form" class="lock-card">
@@ -46,7 +45,7 @@
           <div class="brand-copy">
             <div class="brand-title-row">
               <span class="brand-name">Sticker Bridge</span>
-              <span class="ver-pill" id="header-ver">v0.2.3</span>
+              <span class="ver-pill" id="header-ver">v0.2.4</span>
             </div>
             <span class="brand-sub">Kakao → WhatsApp</span>
           </div>
@@ -196,7 +195,7 @@
       <!-- Version & Update Check Footer -->
       <footer class="app-footer">
         <div class="footer-meta">
-          <span id="footer-version">Sticker Bridge v0.2.3</span>
+          <span id="footer-version">Sticker Bridge v0.2.4</span>
           <span id="footer-status" class="footer-status"></span>
         </div>
         <button type="button" id="btn-check-update" class="btn-check-update">
@@ -221,31 +220,7 @@
     </div>
   </div>
 
-  <!-- In-App Sticker Maker Preview Sheet (prevents iOS Standalone PWA full-screen dead-end) -->
-  <div id="open-sheet" class="open-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="open-sheet-title">
-    <div class="sheet-bar">
-      <button type="button" id="btn-close-sheet" class="sheet-back-btn">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="15 18 9 12 15 6"></polyline>
-        </svg>
-        <span>返回</span>
-      </button>
-      <span id="open-sheet-title" class="sheet-title">Sticker Pack</span>
-      <span class="sheet-spacer" aria-hidden="true"></span>
-    </div>
-    <div class="sheet-body">
-      <iframe id="open-sheet-frame" class="sheet-frame" title="在 Sticker Maker 開啟預覽"></iframe>
-    </div>
-    <div class="sheet-footer">
-      <p class="sheet-hint">如上方顯示「在『Sticker Maker』開啟」直接點按即可；如未顯示可長按右邊掣預覽，或「儲存至檔案」。</p>
-      <div class="sheet-actions">
-        <button type="button" id="btn-sheet-share" class="sheet-btn sheet-btn-primary">儲存至「檔案」</button>
-        <a id="link-sheet-external" class="sheet-btn sheet-btn-ghost" href="#" target="_blank" rel="noopener">長按預覽／開啟</a>
-      </div>
-    </div>
-  </div>
-
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=0.2.3"></script>
+  <script src="/static/app.js?v=0.2.4"></script>
 </body>
 </html>

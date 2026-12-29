@@ -1,7 +1,7 @@
-const CACHE_NAME = "sticker-bridge-v0.2.3";
+const CACHE_NAME = "sticker-bridge-v0.2.4";
 const STATIC_ASSETS = [
-  "/static/styles.css?v=0.2.3",
-  "/static/app.js?v=0.2.3",
+  "/static/styles.css?v=0.2.4",
+  "/static/app.js?v=0.2.4",
   "/static/apple-touch-icon.png",
   "/static/icon-192.png",
 ];
