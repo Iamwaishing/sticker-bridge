@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Sticker Bridge" />
-  <meta name="description" content="手機直接將 Kakao 等貼圖轉換成 WhatsApp、Telegram 動態貼圖包，支援一鍵匯入與自動上架。" />
-  <title>Sticker Bridge — 跨平台貼圖轉換器</title>
+  <meta name="description" content="手機直接將 Kakao 等貼圖轉換成 WhatsApp 動態貼圖包（.wastickers）。" />
+  <title>Sticker Bridge — Kakao 轉 WhatsApp 貼圖</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -44,16 +44,15 @@
           <img src="/static/icon.svg" alt="" class="brand-icon" width="34" height="34" />
           <div class="brand-copy">
             <span class="brand-name">Sticker Bridge</span>
-            <span class="brand-sub">Kakao → WhatsApp · Telegram</span>
+            <span class="brand-sub">Kakao → WhatsApp 動態貼圖</span>
           </div>
         </div>
-        <button type="button" id="btn-open-settings" class="icon-btn" aria-label="開啟設定">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        <button type="button" id="btn-logout" class="icon-btn hidden" aria-label="登出並鎖定">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
           </svg>
-          <span class="settings-label">上架設定</span>
-          <span id="cred-dot" class="cred-dot hidden" title="已設定憑證"></span>
+          <span>鎖定</span>
         </button>
       </div>
     </header>
@@ -62,8 +61,8 @@
       <!-- Hero & Input -->
       <section class="hero-card" aria-label="貼圖來源輸入">
         <div class="hero-head">
-          <h1>手機一鍵轉移貼圖包</h1>
-          <p class="hero-desc">貼上 Kakao 貼圖連結（或者由手機相簿揀動圖），自動轉成合規格嘅 WhatsApp 同 Telegram 貼圖。</p>
+          <h1>Kakao 貼圖轉 WhatsApp</h1>
+          <p class="hero-desc">貼上 Kakao 貼圖連結（或者由手機相簿揀動圖），自動壓縮並打包成合規格嘅 WhatsApp 動態貼圖包。</p>
         </div>
 
         <div class="source-tabs" role="tablist" aria-label="來源方式">
@@ -94,7 +93,7 @@
           <div class="source-chips" id="source-chips">
             <span class="chip chip-kakao">KakaoTalk 動圖預覽</span>
             <span class="chip">本機相簿 / GIF / WebP</span>
-            <span class="chip chip-muted">+ 模組化架構（之後易加 LINE 等）</span>
+            <span class="chip chip-muted">+ 模組化架構（日後易加其他平台）</span>
           </div>
         </div>
 
@@ -153,65 +152,17 @@
         <div id="sticker-grid" class="sticker-grid" role="list"></div>
       </section>
 
-      <!-- Target Platforms -->
-      <section id="section-targets" class="card hidden" aria-label="選擇目標平台">
-        <div class="section-head">
-          <h2>選擇轉換目標</h2>
-          <div class="emoji-row">
-            <label for="input-emoji">預設 Emoji</label>
-            <input id="input-emoji" type="text" value="😊" maxlength="8" class="emoji-input" />
-          </div>
-        </div>
-
-        <div class="target-list">
-          <!-- WhatsApp -->
-          <div class="target-card selected" data-target="whatsapp" id="card-target-whatsapp">
-            <div class="target-main">
-              <label class="target-check">
-                <input type="checkbox" id="chk-target-whatsapp" value="whatsapp" checked />
-                <span class="platform-dot dot-wa">WA</span>
-                <span class="target-info">
-                  <strong>WhatsApp</strong>
-                  <small>512×512 動態 WebP · 輸出 .wastickers 一鍵匯入包</small>
-                </span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Telegram -->
-          <div class="target-card selected" data-target="telegram" id="card-target-telegram">
-            <div class="target-main">
-              <label class="target-check">
-                <input type="checkbox" id="chk-target-telegram" value="telegram" checked />
-                <span class="platform-dot dot-tg">TG</span>
-                <span class="target-info">
-                  <strong>Telegram</strong>
-                  <small>512px VP9 透明 WebM (≤ 256 KB) + ZIP</small>
-                </span>
-              </label>
-            </div>
-            <div class="target-sub">
-              <label class="switch-row">
-                <input type="checkbox" id="chk-tg-upload" />
-                <span>用 Bot API 一鍵自動建包（直出 <code>t.me/addstickers</code> 連結）</span>
-              </label>
-              <button type="button" class="link-btn" data-open-cred="telegram">設定 Bot 憑證</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- Progress & Results -->
       <section id="section-job" class="card hidden" aria-label="轉換進度與結果">
         <div id="job-progress-box" class="progress-box">
           <div class="progress-head">
-            <strong id="job-status-title">正在處理貼圖...</strong>
+            <strong id="job-status-title">正在轉成 WhatsApp 貼圖...</strong>
             <span id="job-percent" class="progress-pct">0%</span>
           </div>
           <div class="progress-track">
             <div id="job-progress-bar" class="progress-fill" style="width: 6%"></div>
           </div>
-          <p id="job-status-msg" class="progress-msg">準備下載與轉檔中，動態 VP9 轉檔需時約十數秒...</p>
+          <p id="job-status-msg" class="progress-msg">正在下載並壓縮成 512×512 動態 WebP...</p>
         </div>
 
         <div id="job-error" class="alert-error hidden" role="alert"></div>
@@ -224,47 +175,9 @@
       <div class="sticky-bar-inner">
         <div class="sticky-summary">
           <strong id="sticky-count">24 張貼圖</strong>
-          <span id="sticky-targets">WhatsApp · Telegram</span>
+          <span>WhatsApp 512×512 (.wastickers)</span>
         </div>
-        <button type="button" id="btn-convert" class="btn-primary btn-convert">開始轉換</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Credentials & Security Bottom Sheet / Modal -->
-  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <div class="modal-sheet">
-      <div class="modal-handle"></div>
-      <div class="modal-head">
-        <h2 id="modal-title">上架與安全設定</h2>
-        <button type="button" id="btn-close-settings" class="close-btn" aria-label="關閉">✕</button>
-      </div>
-      <p class="modal-note">
-        Telegram Bot 憑證只會儲存在你手機瀏覽器本機（<code>localStorage</code>），唔會存落伺服器硬碟。如果只係下載檔案（.wastickers / ZIP），可以完全唔填。
-      </p>
-
-      <div class="cred-group" id="cred-group-telegram">
-        <h3>Telegram Bot API（出 t.me/addstickers 連結）</h3>
-        <label class="field-label">
-          <span>Bot Token（向 @BotFather 申請）</span>
-          <input id="cred-tg-token" type="password" placeholder="123456789:AAH..." autocomplete="off" />
-        </label>
-        <label class="field-label">
-          <span>你的 Telegram 數字 User ID（向 @userinfobot 查詢）</span>
-          <input id="cred-tg-userid" type="text" inputmode="numeric" placeholder="例如 123456789" autocomplete="off" />
-        </label>
-        <p id="server-tg-hint" class="server-hint hidden">✓ 伺服器已預設 Telegram 憑證，留空會直接用伺服器設定。</p>
-      </div>
-
-      <div id="auth-logout-box" class="cred-group hidden">
-        <h3>網站存取鎖</h3>
-        <p class="modal-note" style="margin-bottom: 10px;">此網站已啟用存取密碼保護，目前裝置已登入。</p>
-        <button type="button" id="btn-logout" class="btn-ghost" style="width: 100%;">登出並鎖定</button>
-      </div>
-
-      <div class="modal-actions">
-        <button type="button" id="btn-clear-creds" class="btn-ghost">清除本機紀錄</button>
-        <button type="button" id="btn-save-creds" class="btn-primary">儲存設定</button>
+        <button type="button" id="btn-convert" class="btn-primary btn-convert">轉成 WhatsApp</button>
       </div>
     </div>
   </div>

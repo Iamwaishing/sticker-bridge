@@ -20,9 +20,10 @@ def test_health_and_pwa_assets(monkeypatch):
         body = r.json()
         assert body["status"] == "ok"
         assert body["auth_required"] is False
+        assert body["telegram_enabled"] is False
         assert body["signal_enabled"] is False
         assert any(s["name"] == "kakao" for s in body["sources"])
-        assert {t["name"] for t in body["targets"]} == {"whatsapp", "telegram"}
+        assert {t["name"] for t in body["targets"]} == {"whatsapp"}
 
         assert tc.get("/").status_code == 200
         assert tc.get("/manifest.json").status_code == 200
@@ -67,8 +68,9 @@ def test_proxy_blocks_unlisted_hosts(monkeypatch):
         assert r.status_code == 403
 
 
-def test_local_upload_and_wa_tg_conversion_flow(monkeypatch):
+def test_local_upload_and_whatsapp_conversion_flow(monkeypatch):
     monkeypatch.delenv("APP_PASSWORD", raising=False)
+    monkeypatch.delenv("ENABLE_TELEGRAM", raising=False)
     monkeypatch.delenv("ENABLE_SIGNAL", raising=False)
     files = []
     for i in range(3):
@@ -83,19 +85,20 @@ def test_local_upload_and_wa_tg_conversion_flow(monkeypatch):
         pack = up.json()
         assert pack["count"] == 3
 
-        # Signal-only request is rejected while Signal is disabled
-        sig_only = tc.post(
-            "/api/convert",
-            json={"local_pack_id": pack["pack_id"], "targets": ["signal"]},
-        )
-        assert sig_only.status_code == 400
+        # Disabled targets are rejected cleanly
+        for disabled in ("telegram", "signal"):
+            resp = tc.post(
+                "/api/convert",
+                json={"local_pack_id": pack["pack_id"], "targets": [disabled]},
+            )
+            assert resp.status_code == 400
 
-        # WhatsApp + Telegram conversion succeeds
+        # WhatsApp conversion succeeds
         conv = tc.post(
             "/api/convert",
             json={
                 "local_pack_id": pack["pack_id"],
-                "targets": ["whatsapp", "telegram"],
+                "targets": ["whatsapp"],
                 "title": "Mobile Test",
                 "author": "Tester",
             },
@@ -114,11 +117,12 @@ def test_local_upload_and_wa_tg_conversion_flow(monkeypatch):
 
         assert status is not None
         assert status["status"] == "completed", status.get("error")
-        assert set(status["results"].keys()) == {"whatsapp", "telegram"}
-        for target in ("whatsapp", "telegram"):
-            assert status["results"][target]["success"] is True
-            arts = status["results"][target]["artifacts"]
-            assert len(arts) >= 1
-            dl = tc.get(arts[0]["download_url"])
-            assert dl.status_code == 200
-            assert len(dl.content) > 100
+        assert set(status["results"].keys()) == {"whatsapp"}
+        wa = status["results"]["whatsapp"]
+        assert wa["success"] is True
+        arts = wa["artifacts"]
+        assert len(arts) == 2
+        assert arts[0]["filename"].endswith(".wastickers")
+        dl = tc.get(arts[0]["download_url"])
+        assert dl.status_code == 200
+        assert len(dl.content) > 100

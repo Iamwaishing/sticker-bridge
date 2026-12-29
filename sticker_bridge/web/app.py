@@ -58,6 +58,19 @@ def _is_signal_enabled() -> bool:
     return (os.getenv("ENABLE_SIGNAL") or "").strip().lower() in ("1", "true", "yes")
 
 
+def _is_telegram_enabled() -> bool:
+    return (os.getenv("ENABLE_TELEGRAM") or "").strip().lower() in ("1", "true", "yes")
+
+
+def _is_target_enabled(target_name: str) -> bool:
+    t = target_name.lower()
+    if t == "signal":
+        return _is_signal_enabled()
+    if t == "telegram":
+        return _is_telegram_enabled()
+    return True
+
+
 def _sign_session(expiry_ts: int, secret: str) -> str:
     sig = hmac.new(
         secret.encode("utf-8"),
@@ -156,7 +169,7 @@ class ConvertRequest(BaseModel):
     url: str | None = None
     local_pack_id: str | None = None
     source: str | None = None
-    targets: list[str] = Field(default_factory=lambda: ["whatsapp", "telegram"])
+    targets: list[str] = Field(default_factory=lambda: ["whatsapp"])
     selected_indices: list[int] | None = None
     title: str | None = None
     author: str | None = None
@@ -175,22 +188,16 @@ class ConvertRequest(BaseModel):
 
 @app.get("/api/health")
 async def health(request: Request) -> dict[str, Any]:
-    active_targets = [
-        t for t in list_targets() if t["name"] != "signal" or _is_signal_enabled()
-    ]
+    active_targets = [t for t in list_targets() if _is_target_enabled(t["name"])]
     return {
         "status": "ok",
         "version": __version__,
         "auth_required": bool(_get_app_password()),
         "authenticated": _is_authenticated(request),
+        "telegram_enabled": _is_telegram_enabled(),
         "signal_enabled": _is_signal_enabled(),
         "sources": list_sources(),
         "targets": active_targets,
-        "server_credentials": {
-            "telegram_configured": bool(
-                os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_USER_ID")
-            ),
-        },
     }
 
 
@@ -332,9 +339,7 @@ async def api_proxy_image(url: str = Query(...)) -> Response:
 @app.post("/api/convert", dependencies=[Depends(require_auth)])
 async def api_convert(req: ConvertRequest) -> dict[str, Any]:
     _cleanup_expired()
-    requested_targets = [
-        t.lower() for t in req.targets if t.lower() != "signal" or _is_signal_enabled()
-    ]
+    requested_targets = [t.lower() for t in req.targets if _is_target_enabled(t)]
     if not requested_targets:
         raise HTTPException(status_code=400, detail="請至少選擇一個已啟用的目標平台。")
 
