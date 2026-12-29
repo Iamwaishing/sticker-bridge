@@ -1,6 +1,36 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.0";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.1";
+
+  // Hard lock all iOS/mobile zoom gestures (pinch, double-tap, wheel zoom)
+  ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
+    document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+  });
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches && e.touches.length > 1) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+  let lastTouchEnd = 0;
+  document.addEventListener(
+    "touchend",
+    (e) => {
+      const target = e.target;
+      if (target && target.closest && target.closest("button, a, input, label")) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTouchEnd <= 300) {
+        e.preventDefault();
+      }
+      lastTouchEnd = now;
+    },
+    { passive: false }
+  );
 
   const state = {
     pack: null,
@@ -10,6 +40,7 @@
     authRequired: false,
     authenticated: true,
     buildSha: "",
+    cachedFiles: new Map(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -247,6 +278,7 @@
     clearInterval(state.pollTimer);
     state.pack = null;
     state.selected.clear();
+    state.cachedFiles.clear();
     el.inputUrl.value = "";
     el.inputFiles.value = "";
     el.packCover.removeAttribute("src");
@@ -508,8 +540,70 @@
     state.pollTimer = setInterval(tick, 800);
   }
 
+  async function prefetchArtifactFile(art) {
+    try {
+      const resp = await fetch(art.download_url, { cache: "no-store" });
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      const file = new File([blob], art.filename, {
+        type: art.mime_type || "application/octet-stream",
+      });
+      state.cachedFiles.set(art.download_url, file);
+      return file;
+    } catch {
+      return null;
+    }
+  }
+
+  function triggerSafeDownload(art) {
+    // Opening in a new sheet/tab prevents iOS Standalone PWA from getting trapped
+    // on a black preview screen with no back button, and triggers Safari's "要下載嗎？" prompt.
+    const a = document.createElement("a");
+    a.href = art.download_url;
+    a.download = art.filename;
+    a.target = "_blank";
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function handleArtifactAction(art, btn, preferShare) {
+    const labelSpan = btn.querySelector(".action-label");
+    const origLabel = labelSpan ? labelSpan.textContent : "";
+
+    if (preferShare && typeof navigator.share === "function") {
+      let file = state.cachedFiles.get(art.download_url);
+      if (!file) {
+        btn.disabled = true;
+        if (labelSpan) labelSpan.textContent = "準備檔案中...";
+        file = await prefetchArtifactFile(art);
+        btn.disabled = false;
+        if (labelSpan) labelSpan.textContent = origLabel;
+      }
+
+      if (file && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: art.filename,
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            return;
+          }
+          // Fall through to safe browser download sheet if gesture expired or unsupported
+        }
+      }
+    }
+
+    triggerSafeDownload(art);
+  }
+
   function renderResults(results) {
     el.jobResults.innerHTML = "";
+    state.cachedFiles.clear();
     const res = results.whatsapp;
     if (!res) return;
 
@@ -531,25 +625,83 @@
 
     if (!res.success) {
       html += `<div class="alert-error">${escapeHtml(res.error || "轉換失敗")}</div>`;
-    } else {
-      html += `<div class="result-actions">`;
-      (res.artifacts || []).forEach((art, idx) => {
-        const cls = idx === 0 ? "action-wa" : "action-secondary";
-        html += `
-          <a class="action-link ${cls}" href="${escapeAttr(art.download_url)}" download="${escapeAttr(art.filename)}">
-            <span>${escapeHtml(art.label)}</span>
-            <span class="action-meta">${formatSize(art.size_bytes)}</span>
-          </a>
-        `;
-      });
-      html += `</div>`;
-      html += `<p class="result-tip">下載 .wastickers 後點開檔案，分享／選擇用「Sticker Maker」（Viko &amp; Co）開啟即可一鍵加入 WhatsApp。</p>`;
-      if (res.warnings && res.warnings.length) {
-        html += `<div class="result-warnings">${res.warnings.map(escapeHtml).join("<br/>")}</div>`;
-      }
+      card.innerHTML = html;
+      el.jobResults.appendChild(card);
+      el.jobResults.classList.remove("hidden");
+      return;
     }
 
     card.innerHTML = html;
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "result-actions";
+
+    const supportsFileShare = typeof navigator.share === "function" && typeof File !== "undefined";
+
+    (res.artifacts || []).forEach((art, idx) => {
+      const isPrimaryWastickers = art.kind === "wastickers";
+
+      if (isPrimaryWastickers) {
+        // Pre-fetch in background so tapping triggers iOS Share Sheet instantaneously
+        if (supportsFileShare) {
+          prefetchArtifactFile(art);
+        }
+
+        const primaryBtn = document.createElement("button");
+        primaryBtn.type = "button";
+        primaryBtn.className = "action-link action-wa";
+        const btnText = supportsFileShare
+          ? art.label.replace("下載 WhatsApp 貼圖包", "傳到 Sticker Maker／儲存")
+          : art.label;
+        primaryBtn.innerHTML = `
+          <span class="action-label">${escapeHtml(btnText)}</span>
+          <span class="action-meta">${formatSize(art.size_bytes)}</span>
+        `;
+        primaryBtn.addEventListener("click", () => handleArtifactAction(art, primaryBtn, true));
+        actionsWrap.appendChild(primaryBtn);
+
+        if (supportsFileShare) {
+          const dlLink = document.createElement("a");
+          dlLink.className = "action-link action-secondary";
+          dlLink.href = art.download_url;
+          dlLink.download = art.filename;
+          dlLink.target = "_blank";
+          dlLink.rel = "noopener";
+          dlLink.innerHTML = `
+            <span class="action-label">改用瀏覽器直接下載 (.wastickers)</span>
+            <span class="action-meta">${formatSize(art.size_bytes)}</span>
+          `;
+          actionsWrap.appendChild(dlLink);
+        }
+      } else {
+        const secondaryLink = document.createElement("a");
+        secondaryLink.className = "action-link action-secondary";
+        secondaryLink.href = art.download_url;
+        secondaryLink.download = art.filename;
+        secondaryLink.target = "_blank";
+        secondaryLink.rel = "noopener";
+        secondaryLink.innerHTML = `
+          <span class="action-label">${escapeHtml(art.label)}</span>
+          <span class="action-meta">${formatSize(art.size_bytes)}</span>
+        `;
+        actionsWrap.appendChild(secondaryLink);
+      }
+    });
+
+    card.appendChild(actionsWrap);
+
+    const tip = document.createElement("p");
+    tip.className = "result-tip";
+    tip.textContent =
+      "按綠色掣會彈出手機分享選單，可直接揀「Sticker Maker」（Viko & Co）或「儲存到檔案」，唔會跳離畫面；如用瀏覽器下載亦會開新視窗方便返回。";
+    card.appendChild(tip);
+
+    if (res.warnings && res.warnings.length) {
+      const warn = document.createElement("div");
+      warn.className = "result-warnings";
+      warn.innerHTML = res.warnings.map(escapeHtml).join("<br/>");
+      card.appendChild(warn);
+    }
+
     el.jobResults.appendChild(card);
     el.jobResults.classList.remove("hidden");
   }
