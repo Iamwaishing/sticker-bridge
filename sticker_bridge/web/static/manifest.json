@@ -1,7 +1,7 @@
 {
   "name": "Sticker Bridge — 跨平台貼圖轉換器",
   "short_name": "Sticker Bridge",
-  "description": "手機一鍵將 Kakao 等貼圖轉成 WhatsApp、Telegram、Signal 動態貼圖包",
+  "description": "手機一鍵將 Kakao 等貼圖轉成 WhatsApp、Telegram 動態貼圖包",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F7F6F2",

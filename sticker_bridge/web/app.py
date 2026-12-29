@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import os
 import shutil
 import time
@@ -13,9 +15,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -33,6 +35,8 @@ from sticker_bridge.targets.base import TargetOptions
 STATIC_DIR = Path(__file__).parent / "static"
 JOBS_ROOT = Path(os.getenv("JOBS_DIR", "work_jobs")).resolve()
 JOB_TTL_SECONDS = int(os.getenv("JOB_TTL_SECONDS", "3600"))
+SESSION_COOKIE_NAME = "sb_session"
+SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days
 
 ALLOWED_PROXY_HOSTS = {
     "item.kakaocdn.net",
@@ -40,6 +44,56 @@ ALLOWED_PROXY_HOSTS = {
     "t1.kakaocdn.net",
     "dn-api1-kage.kakao.com",
 }
+
+
+# ---------------------------------------------------------------------------
+# Stateless HMAC-signed App Password Lock (survives Render sleep/wake cycles)
+# ---------------------------------------------------------------------------
+
+def _get_app_password() -> str:
+    return (os.getenv("APP_PASSWORD") or "").strip()
+
+
+def _is_signal_enabled() -> bool:
+    return (os.getenv("ENABLE_SIGNAL") or "").strip().lower() in ("1", "true", "yes")
+
+
+def _sign_session(expiry_ts: int, secret: str) -> str:
+    sig = hmac.new(
+        secret.encode("utf-8"),
+        f"sb_auth_v1:{expiry_ts}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{expiry_ts}.{sig}"
+
+
+def _verify_session(cookie_val: str | None, secret: str) -> bool:
+    if not cookie_val or "." not in cookie_val:
+        return False
+    exp_str, provided_sig = cookie_val.split(".", 1)
+    try:
+        expiry_ts = int(exp_str)
+    except ValueError:
+        return False
+    if expiry_ts < int(time.time()):
+        return False
+    expected = _sign_session(expiry_ts, secret).split(".", 1)[1]
+    return hmac.compare_digest(provided_sig, expected)
+
+
+def _is_authenticated(request: Request) -> bool:
+    secret = _get_app_password()
+    if not secret:
+        return True
+    header_pw = request.headers.get("x-app-password", "")
+    if header_pw and hmac.compare_digest(header_pw, secret):
+        return True
+    return _verify_session(request.cookies.get(SESSION_COOKIE_NAME), secret)
+
+
+async def require_auth(request: Request) -> None:
+    if not _is_authenticated(request):
+        raise HTTPException(status_code=401, detail="請先輸入存取密碼解鎖。")
 
 
 @dataclass
@@ -89,6 +143,10 @@ app.add_middleware(
 )
 
 
+class LoginRequest(BaseModel):
+    password: str = Field(..., min_length=1)
+
+
 class FetchRequest(BaseModel):
     url: str = Field(..., min_length=1)
     source: str | None = None
@@ -98,7 +156,7 @@ class ConvertRequest(BaseModel):
     url: str | None = None
     local_pack_id: str | None = None
     source: str | None = None
-    targets: list[str] = Field(default_factory=lambda: ["whatsapp"])
+    targets: list[str] = Field(default_factory=lambda: ["whatsapp", "telegram"])
     selected_indices: list[int] | None = None
     title: str | None = None
     author: str | None = None
@@ -116,24 +174,68 @@ class ConvertRequest(BaseModel):
 
 
 @app.get("/api/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
+    active_targets = [
+        t for t in list_targets() if t["name"] != "signal" or _is_signal_enabled()
+    ]
     return {
         "status": "ok",
         "version": __version__,
+        "auth_required": bool(_get_app_password()),
+        "authenticated": _is_authenticated(request),
+        "signal_enabled": _is_signal_enabled(),
         "sources": list_sources(),
-        "targets": list_targets(),
+        "targets": active_targets,
         "server_credentials": {
             "telegram_configured": bool(
                 os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_USER_ID")
-            ),
-            "signal_configured": bool(
-                os.getenv("SIGNAL_UUID") and os.getenv("SIGNAL_PASSWORD")
             ),
         },
     }
 
 
-@app.post("/api/fetch")
+@app.get("/api/auth/status")
+async def auth_status(request: Request) -> dict[str, bool]:
+    return {
+        "auth_required": bool(_get_app_password()),
+        "authenticated": _is_authenticated(request),
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(req: LoginRequest, request: Request, response: Response) -> dict[str, bool]:
+    secret = _get_app_password()
+    if not secret:
+        return {"authenticated": True}
+    if not hmac.compare_digest(req.password, secret):
+        await asyncio.sleep(0.4)
+        raise HTTPException(status_code=401, detail="密碼不正確，請重試。")
+
+    expiry_ts = int(time.time()) + SESSION_TTL_SECONDS
+    token = _sign_session(expiry_ts, secret)
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return {"authenticated": True}
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(response: Response) -> dict[str, bool]:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"authenticated": False}
+
+
+@app.post("/api/fetch", dependencies=[Depends(require_auth)])
 async def api_fetch(req: FetchRequest) -> dict[str, Any]:
     _cleanup_expired()
     try:
@@ -145,7 +247,7 @@ async def api_fetch(req: FetchRequest) -> dict[str, Any]:
     return pack.to_dict()
 
 
-@app.post("/api/upload-local")
+@app.post("/api/upload-local", dependencies=[Depends(require_auth)])
 async def api_upload_local(
     files: list[UploadFile] = File(...),
     title: str = Form("My Stickers"),
@@ -182,7 +284,6 @@ async def api_upload_local(
         author=author.strip() or "Sticker Bridge",
         pack_id=pack_id,
     )
-    # Attach preview URLs served from local upload endpoint
     for item in pack.stickers:
         if item.local_path:
             item.preview_url = f"/api/local-preview/{pack_id}/{item.local_path.name}"
@@ -191,7 +292,7 @@ async def api_upload_local(
     return pack.to_dict()
 
 
-@app.get("/api/local-preview/{pack_id}/{filename}")
+@app.get("/api/local-preview/{pack_id}/{filename}", dependencies=[Depends(require_auth)])
 async def api_local_preview(pack_id: str, filename: str) -> FileResponse:
     entry = _LOCAL_PACKS.get(pack_id)
     if not entry:
@@ -204,7 +305,7 @@ async def api_local_preview(pack_id: str, filename: str) -> FileResponse:
     return FileResponse(target)
 
 
-@app.get("/api/proxy-image")
+@app.get("/api/proxy-image", dependencies=[Depends(require_auth)])
 async def api_proxy_image(url: str = Query(...)) -> Response:
     """Safely proxy allowlisted CDN sticker previews for mobile browsers."""
     parsed = urlparse(url)
@@ -228,11 +329,14 @@ async def api_proxy_image(url: str = Query(...)) -> Response:
     )
 
 
-@app.post("/api/convert")
+@app.post("/api/convert", dependencies=[Depends(require_auth)])
 async def api_convert(req: ConvertRequest) -> dict[str, Any]:
     _cleanup_expired()
-    if not req.targets:
-        raise HTTPException(status_code=400, detail="請至少選擇一個目標平台。")
+    requested_targets = [
+        t.lower() for t in req.targets if t.lower() != "signal" or _is_signal_enabled()
+    ]
+    if not requested_targets:
+        raise HTTPException(status_code=400, detail="請至少選擇一個已啟用的目標平台。")
 
     pack: StickerPack | None = None
     if req.local_pack_id:
@@ -271,9 +375,9 @@ async def api_convert(req: ConvertRequest) -> dict[str, Any]:
         telegram_bot_token=req.telegram_bot_token,
         telegram_user_id=req.telegram_user_id,
         telegram_short_name=req.telegram_short_name,
-        signal_upload=req.signal_upload,
-        signal_uuid=req.signal_uuid,
-        signal_password=req.signal_password,
+        signal_upload=req.signal_upload if _is_signal_enabled() else False,
+        signal_uuid=req.signal_uuid if _is_signal_enabled() else None,
+        signal_password=req.signal_password if _is_signal_enabled() else None,
     )
 
     async def _run_job() -> None:
@@ -286,7 +390,7 @@ async def api_convert(req: ConvertRequest) -> dict[str, Any]:
         try:
             results = await convert_sticker_pack(
                 pack=pack,
-                target_names=req.targets,
+                target_names=requested_targets,
                 output_dir=work_dir,
                 options=options,
                 selected_indices=req.selected_indices,
@@ -304,7 +408,7 @@ async def api_convert(req: ConvertRequest) -> dict[str, Any]:
     return {"job_id": job_id, "status": job.status}
 
 
-@app.get("/api/jobs/{job_id}")
+@app.get("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
 async def api_job_status(job_id: str) -> dict[str, Any]:
     job = _JOBS.get(job_id)
     if not job:
@@ -354,7 +458,7 @@ async def api_job_status(job_id: str) -> dict[str, Any]:
     }
 
 
-@app.get("/api/download/{job_id}/{filename}")
+@app.get("/api/download/{job_id}/{filename}", dependencies=[Depends(require_auth)])
 async def api_download(job_id: str, filename: str) -> FileResponse:
     job = _JOBS.get(job_id)
     if not job:

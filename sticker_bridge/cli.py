@@ -44,9 +44,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument(
         "--to",
         nargs="+",
-        default=["whatsapp", "telegram", "signal"],
+        default=["whatsapp", "telegram"],
         choices=["whatsapp", "telegram", "signal"],
-        help="目標平台（可多選，預設全部三個）",
+        help="目標平台（可多選，預設 whatsapp telegram）",
     )
     p_conv.add_argument("-o", "--output", default="output", help="輸出資料夾（預設 ./output）")
     p_conv.add_argument("--title", help="自訂貼圖包名稱")

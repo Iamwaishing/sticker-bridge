@@ -7,13 +7,24 @@
     selected: new Set(),
     mode: "url", // "url" | "upload"
     pollTimer: null,
-    serverCreds: { telegram_configured: false, signal_configured: false },
+    authRequired: false,
+    authenticated: true,
+    serverCreds: { telegram_configured: false },
     creds: loadCreds(),
   };
 
   // DOM refs
   const $ = (id) => document.getElementById(id);
   const el = {
+    lockScreen: $("lock-screen"),
+    lockForm: $("lock-form"),
+    inputAppPassword: $("input-app-password"),
+    btnUnlock: $("btn-unlock"),
+    lockError: $("lock-error"),
+    appShell: $("app-shell"),
+    authLogoutBox: $("auth-logout-box"),
+    btnLogout: $("btn-logout"),
+
     tabUrl: $("tab-url"),
     tabUpload: $("tab-upload"),
     panelUrl: $("panel-url"),
@@ -42,9 +53,7 @@
     inputEmoji: $("input-emoji"),
     chkWa: $("chk-target-whatsapp"),
     chkTg: $("chk-target-telegram"),
-    chkSig: $("chk-target-signal"),
     chkTgUpload: $("chk-tg-upload"),
-    chkSigUpload: $("chk-signal-upload"),
 
     sectionJob: $("section-job"),
     jobProgressBox: $("job-progress-box"),
@@ -66,10 +75,7 @@
     credDot: $("cred-dot"),
     credTgToken: $("cred-tg-token"),
     credTgUserId: $("cred-tg-userid"),
-    credSigUuid: $("cred-sig-uuid"),
-    credSigPass: $("cred-sig-pass"),
     serverTgHint: $("server-tg-hint"),
-    serverSigHint: $("server-sig-hint"),
     btnSaveCreds: $("btn-save-creds"),
     btnClearCreds: $("btn-clear-creds"),
     toast: $("toast"),
@@ -95,20 +101,21 @@
     );
   }
 
-  function hasSigCreds() {
-    return Boolean(
-      (state.creds.sigUuid && state.creds.sigPass) || state.serverCreds.signal_configured
-    );
-  }
-
   function syncCredUI() {
     el.credTgToken.value = state.creds.tgToken || "";
     el.credTgUserId.value = state.creds.tgUserId || "";
-    el.credSigUuid.value = state.creds.sigUuid || "";
-    el.credSigPass.value = state.creds.sigPass || "";
-    el.credDot.classList.toggle("hidden", !(hasTgCreds() || hasSigCreds()));
+    el.credDot.classList.toggle("hidden", !hasTgCreds());
     el.serverTgHint.classList.toggle("hidden", !state.serverCreds.telegram_configured);
-    el.serverSigHint.classList.toggle("hidden", !state.serverCreds.signal_configured);
+    el.authLogoutBox.classList.toggle("hidden", !state.authRequired);
+  }
+
+  function applyAuthView() {
+    const locked = state.authRequired && !state.authenticated;
+    el.lockScreen.classList.toggle("hidden", !locked);
+    el.appShell.classList.toggle("hidden", locked);
+    if (locked) {
+      el.inputAppPassword.focus();
+    }
   }
 
   let toastTimer = null;
@@ -140,6 +147,69 @@
       box.classList.remove("hidden");
     }
   }
+
+  async function readJson(resp, fallbackMsg) {
+    if (resp.status === 401 && state.authRequired) {
+      state.authenticated = false;
+      applyAuthView();
+      throw new Error("登入已過期，請重新輸入密碼。");
+    }
+    const text = await resp.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      if (!resp.ok) {
+        throw new Error(`${fallbackMsg}（HTTP ${resp.status}）`);
+      }
+      throw new Error(fallbackMsg);
+    }
+    if (!resp.ok) {
+      throw new Error((data && data.detail) || `${fallbackMsg}（HTTP ${resp.status}）`);
+    }
+    return data;
+  }
+
+  // Unlock login handler
+  el.lockForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const password = el.inputAppPassword.value;
+    if (!password) return;
+    setError(el.lockError, null);
+    el.btnUnlock.disabled = true;
+    el.btnUnlock.textContent = "驗證中...";
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const text = await resp.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch {}
+      if (!resp.ok) {
+        throw new Error(data.detail || `驗證失敗（HTTP ${resp.status}）`);
+      }
+      el.inputAppPassword.value = "";
+      state.authenticated = true;
+      applyAuthView();
+      syncCredUI();
+      showToast("已解鎖進入");
+    } catch (err) {
+      setError(el.lockError, err.message);
+    } finally {
+      el.btnUnlock.disabled = false;
+      el.btnUnlock.textContent = "解鎖進入";
+    }
+  });
+
+  el.btnLogout.addEventListener("click", async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    state.authenticated = false;
+    closeModal();
+    applyAuthView();
+    showToast("已鎖定網站");
+  });
 
   // Tabs
   function switchTab(mode) {
@@ -187,23 +257,6 @@
       fetchPackFromUrl(el.inputUrl.value.trim());
     }
   });
-
-  async function readJson(resp, fallbackMsg) {
-    const text = await resp.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      if (!resp.ok) {
-        throw new Error(`${fallbackMsg}（HTTP ${resp.status}）`);
-      }
-      throw new Error(fallbackMsg);
-    }
-    if (!resp.ok) {
-      throw new Error((data && data.detail) || `${fallbackMsg}（HTTP ${resp.status}）`);
-    }
-    return data;
-  }
 
   async function fetchPackFromUrl(url) {
     if (!url) {
@@ -322,7 +375,6 @@
     const out = [];
     if (el.chkWa.checked) out.push("whatsapp");
     if (el.chkTg.checked) out.push("telegram");
-    if (el.chkSig.checked) out.push("signal");
     return out;
   }
 
@@ -332,7 +384,7 @@
     el.selectedCounter.textContent = `已選 ${count} / ${total} 張`;
     el.stickyCount.textContent = `${count} 張貼圖`;
 
-    const labelMap = { whatsapp: "WhatsApp", telegram: "Telegram", signal: "Signal" };
+    const labelMap = { whatsapp: "WhatsApp", telegram: "Telegram" };
     const targets = getSelectedTargets();
     el.stickyTargets.textContent = targets.length
       ? targets.map((t) => labelMap[t]).join(" · ")
@@ -340,7 +392,7 @@
     el.btnConvert.disabled = count === 0 || targets.length === 0;
   }
 
-  [el.chkWa, el.chkTg, el.chkSig].forEach((chk) => {
+  [el.chkWa, el.chkTg].forEach((chk) => {
     chk.addEventListener("change", () => {
       const card = chk.closest(".target-card");
       if (card) card.classList.toggle("selected", chk.checked);
@@ -348,17 +400,11 @@
     });
   });
 
-  // Auto-upload toggles gently prompt credentials if missing
+  // Auto-upload toggle gently prompts credentials if missing
   el.chkTgUpload.addEventListener("change", () => {
     if (el.chkTgUpload.checked && !hasTgCreds()) {
       openModal();
       showToast("請填寫 Telegram Bot Token 同 User ID");
-    }
-  });
-  el.chkSigUpload.addEventListener("change", () => {
-    if (el.chkSigUpload.checked && !hasSigCreds()) {
-      openModal();
-      showToast("請填寫 Signal UUID 同 Password");
     }
   });
 
@@ -381,9 +427,6 @@
       telegram_upload: el.chkTgUpload.checked,
       telegram_bot_token: el.chkTgUpload.checked ? state.creds.tgToken || null : null,
       telegram_user_id: el.chkTgUpload.checked ? state.creds.tgUserId || null : null,
-      signal_upload: el.chkSigUpload.checked,
-      signal_uuid: el.chkSigUpload.checked ? state.creds.sigUuid || null : null,
-      signal_password: el.chkSigUpload.checked ? state.creds.sigPass || null : null,
     };
 
     el.btnConvert.disabled = true;
@@ -476,13 +519,6 @@
         primaryClass: "action-tg",
         tip: "如未開啟 Bot 一鍵上架，可解壓 ZIP 後向 @Stickers 輸入 /newvideo（動圖）或 /newpack 上傳。",
       },
-      signal: {
-        name: "Signal",
-        dot: "dot-sig",
-        short: "SG",
-        primaryClass: "action-sig",
-        tip: "已自動壓縮全部 APNG 至 Signal 300 KiB 限制內；如有設定憑證可直接按上方連結在手機 Signal App 安裝。",
-      },
     };
 
     Object.entries(results).forEach(([key, res]) => {
@@ -509,7 +545,6 @@
       } else {
         html += `<div class="result-actions">`;
 
-        // Online install links (Telegram / Signal)
         (res.links || []).forEach((ln) => {
           html += `
             <div class="copy-row">
@@ -530,7 +565,6 @@
           }
         });
 
-        // Downloadable files
         (res.artifacts || []).forEach((art, idx) => {
           const isPrimary = idx === 0 && !(res.links && res.links.length);
           const cls = isPrimary ? m.primaryClass : "action-secondary";
@@ -602,8 +636,6 @@
     saveCreds({
       tgToken: el.credTgToken.value.trim(),
       tgUserId: el.credTgUserId.value.trim(),
-      sigUuid: el.credSigUuid.value.trim(),
-      sigPass: el.credSigPass.value.trim(),
     });
     closeModal();
     showToast("已儲存憑證設定於本機瀏覽器");
@@ -614,16 +646,22 @@
     showToast("已清除本機憑證");
   });
 
-  // Boot: check server health & register PWA service worker
+  // Boot: check server health & auth state
   fetch("/api/health")
     .then((r) => r.json())
     .then((data) => {
+      state.authRequired = Boolean(data.auth_required);
+      state.authenticated = Boolean(data.authenticated);
       if (data.server_credentials) {
         state.serverCreds = data.server_credentials;
       }
+      applyAuthView();
       syncCredUI();
     })
-    .catch(() => syncCredUI());
+    .catch(() => {
+      applyAuthView();
+      syncCredUI();
+    });
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});

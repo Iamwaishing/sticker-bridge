@@ -10,29 +10,66 @@ from PIL import Image
 
 from sticker_bridge.web.app import app
 
-client = TestClient(app)
+
+def test_health_and_pwa_assets(monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    monkeypatch.delenv("ENABLE_SIGNAL", raising=False)
+    with TestClient(app) as tc:
+        r = tc.get("/api/health")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        assert body["auth_required"] is False
+        assert body["signal_enabled"] is False
+        assert any(s["name"] == "kakao" for s in body["sources"])
+        assert {t["name"] for t in body["targets"]} == {"whatsapp", "telegram"}
+
+        assert tc.get("/").status_code == 200
+        assert tc.get("/manifest.json").status_code == 200
+        assert tc.get("/sw.js").status_code == 200
 
 
-def test_health_and_pwa_assets():
-    r = client.get("/api/health")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["status"] == "ok"
-    assert any(s["name"] == "kakao" for s in body["sources"])
-    assert {t["name"] for t in body["targets"]} == {"whatsapp", "telegram", "signal"}
+def test_app_password_lock_flow(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "super-secret-pin-2026")
+    with TestClient(app) as tc:
+        # Unauthenticated requests should be blocked with 401
+        health = tc.get("/api/health").json()
+        assert health["auth_required"] is True
+        assert health["authenticated"] is False
 
-    assert client.get("/").status_code == 200
-    assert client.get("/manifest.json").status_code == 200
-    assert client.get("/sw.js").status_code == 200
+        assert tc.post("/api/fetch", json={"url": "https://e.kakao.com/t/x"}).status_code == 401
+        assert tc.get("/api/proxy-image", params={"url": "https://item.kakaocdn.net/x"}).status_code == 401
+
+        # Wrong password rejected
+        bad = tc.post("/api/auth/login", json={"password": "wrong"})
+        assert bad.status_code == 401
+
+        # Correct password sets session cookie & unlocks
+        ok = tc.post("/api/auth/login", json={"password": "super-secret-pin-2026"})
+        assert ok.status_code == 200
+        assert ok.json()["authenticated"] is True
+
+        status_after = tc.get("/api/auth/status").json()
+        assert status_after["authenticated"] is True
+
+        # SSRF proxy guard still returns 403 (proving auth passed!)
+        assert tc.get("/api/proxy-image", params={"url": "https://example.com/x"}).status_code == 403
+
+        # Logout clears session & re-locks
+        assert tc.post("/api/auth/logout").status_code == 200
+        assert tc.post("/api/fetch", json={"url": "https://e.kakao.com/t/x"}).status_code == 401
 
 
-def test_proxy_blocks_unlisted_hosts():
-    r = client.get("/api/proxy-image", params={"url": "https://example.com/secret.png"})
-    assert r.status_code == 403
+def test_proxy_blocks_unlisted_hosts(monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    with TestClient(app) as tc:
+        r = tc.get("/api/proxy-image", params={"url": "https://example.com/secret.png"})
+        assert r.status_code == 403
 
 
-def test_local_upload_and_full_conversion_flow():
-    # Create 3 small PNG images to test mobile upload -> WhatsApp + Telegram + Signal job
+def test_local_upload_and_wa_tg_conversion_flow(monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    monkeypatch.delenv("ENABLE_SIGNAL", raising=False)
     files = []
     for i in range(3):
         buf = io.BytesIO()
@@ -46,12 +83,19 @@ def test_local_upload_and_full_conversion_flow():
         pack = up.json()
         assert pack["count"] == 3
 
-        # Start async conversion
+        # Signal-only request is rejected while Signal is disabled
+        sig_only = tc.post(
+            "/api/convert",
+            json={"local_pack_id": pack["pack_id"], "targets": ["signal"]},
+        )
+        assert sig_only.status_code == 400
+
+        # WhatsApp + Telegram conversion succeeds
         conv = tc.post(
             "/api/convert",
             json={
                 "local_pack_id": pack["pack_id"],
-                "targets": ["whatsapp", "telegram", "signal"],
+                "targets": ["whatsapp", "telegram"],
                 "title": "Mobile Test",
                 "author": "Tester",
             },
@@ -59,7 +103,6 @@ def test_local_upload_and_full_conversion_flow():
         assert conv.status_code == 200
         job_id = conv.json()["job_id"]
 
-        # Poll until finished
         status = None
         for _ in range(50):
             jr = tc.get(f"/api/jobs/{job_id}")
@@ -71,7 +114,8 @@ def test_local_upload_and_full_conversion_flow():
 
         assert status is not None
         assert status["status"] == "completed", status.get("error")
-        for target in ("whatsapp", "telegram", "signal"):
+        assert set(status["results"].keys()) == {"whatsapp", "telegram"}
+        for target in ("whatsapp", "telegram"):
             assert status["results"][target]["success"] is True
             arts = status["results"][target]["artifacts"]
             assert len(arts) >= 1
