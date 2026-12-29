@@ -18,6 +18,7 @@
     btnUnlock: $("btn-unlock"),
     lockError: $("lock-error"),
     appShell: $("app-shell"),
+    btnClearCache: $("btn-clear-cache"),
     btnLogout: $("btn-logout"),
 
     tabUrl: $("tab-url"),
@@ -158,6 +159,31 @@
     state.authenticated = false;
     applyAuthView();
     showToast("已鎖定網站");
+  });
+
+  el.btnClearCache.addEventListener("click", async () => {
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      localStorage.clear();
+      sessionStorage.clear();
+    } catch {}
+    clearInterval(state.pollTimer);
+    state.pack = null;
+    state.selected.clear();
+    el.inputUrl.value = "";
+    el.inputFiles.value = "";
+    el.packCover.removeAttribute("src");
+    el.stickerGrid.innerHTML = "";
+    el.jobResults.innerHTML = "";
+    el.sectionPack.classList.add("hidden");
+    el.sectionJob.classList.add("hidden");
+    el.stickyBar.classList.add("hidden");
+    setError(el.fetchError, null);
+    setError(el.jobError, null);
+    showToast("已即時清除網頁快取同預覽紀錄！");
   });
 
   // Tabs
@@ -444,7 +470,7 @@
         `;
       });
       html += `</div>`;
-      html += `<p class="result-tip">下載 .wastickers 後點開檔案，用 Sticker Maker 或 Sticker.ly 開啟即可一鍵加入 WhatsApp。</p>`;
+      html += `<p class="result-tip">下載 .wastickers 後點開檔案，分享／選擇用「Sticker Maker」（Viko &amp; Co）開啟即可一鍵加入 WhatsApp（匯入後可在手機「檔案 → 下載項目」刪除此檔釋放空間）。</p>`;
       if (res.warnings && res.warnings.length) {
         html += `<div class="result-warnings">${res.warnings.map(escapeHtml).join("<br/>")}</div>`;
       }

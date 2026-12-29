@@ -332,7 +332,7 @@ async def api_proxy_image(url: str = Query(...)) -> Response:
     return Response(
         content=resp.content,
         media_type=content_type,
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "no-store, max-age=0"},
     )
 
 

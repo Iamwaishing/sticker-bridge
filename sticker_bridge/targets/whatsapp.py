@@ -110,9 +110,9 @@ class WhatsAppTarget(BaseTarget):
             wastickers_path = output_dir / wastickers_name
 
             with zipfile.ZipFile(wastickers_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("title.txt", pack_title.encode("utf-8"))
-                zf.writestr("author.txt", author.encode("utf-8"))
-                zf.write(tray_path, arcname="tray.png")
+                zf.writestr("title.txt", (pack_title + "\n").encode("utf-8"))
+                zf.writestr("author.txt", (author + "\n").encode("utf-8"))
+                zf.write(tray_path, arcname="cover.png")
                 for s_idx, enc in enumerate(chunk, start=1):
                     zf.write(enc.path, arcname=f"{s_idx:02d}.webp")
 
