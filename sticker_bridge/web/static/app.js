@@ -1,6 +1,11 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.2";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.3";
+  const isIOS =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone =
+    window.matchMedia("(display-mode: standalone)").matches || Boolean(window.navigator.standalone);
 
   // Hard lock all iOS/mobile zoom gestures (pinch, double-tap, wheel zoom)
   ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
@@ -41,6 +46,7 @@
     authenticated: true,
     buildSha: "",
     cachedFiles: new Map(),
+    activeSheetArtifact: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -99,6 +105,14 @@
     stickyBar: $("sticky-bar"),
     stickyCount: $("sticky-count"),
     btnConvert: $("btn-convert"),
+
+    openSheet: $("open-sheet"),
+    btnCloseSheet: $("btn-close-sheet"),
+    openSheetTitle: $("open-sheet-title"),
+    openSheetFrame: $("open-sheet-frame"),
+    btnSheetShare: $("btn-sheet-share"),
+    linkSheetExternal: $("link-sheet-external"),
+
     toast: $("toast"),
   };
 
@@ -276,6 +290,7 @@
       sessionStorage.clear();
     } catch {}
     clearInterval(state.pollTimer);
+    closePreviewSheet();
     state.pack = null;
     state.selected.clear();
     state.cachedFiles.clear();
@@ -540,6 +555,49 @@
     state.pollTimer = setInterval(tick, 800);
   }
 
+  function openPreviewSheet(art) {
+    state.activeSheetArtifact = art;
+    el.openSheetTitle.textContent = art.filename;
+    el.linkSheetExternal.href = art.download_url;
+    el.openSheetFrame.src = art.open_url || art.download_url;
+    el.openSheet.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closePreviewSheet() {
+    if (!el.openSheet.classList.contains("hidden")) {
+      el.openSheet.classList.add("hidden");
+    }
+    el.openSheetFrame.src = "about:blank";
+    state.activeSheetArtifact = null;
+    document.body.style.overflow = "";
+  }
+
+  el.btnCloseSheet.addEventListener("click", closePreviewSheet);
+
+  el.btnSheetShare.addEventListener("click", async () => {
+    const art = state.activeSheetArtifact;
+    if (!art) return;
+    const orig = el.btnSheetShare.textContent;
+    el.btnSheetShare.disabled = true;
+    el.btnSheetShare.textContent = "準備檔案中...";
+    let file = state.cachedFiles.get(art.download_url);
+    if (!file) {
+      file = await prefetchArtifactFile(art);
+    }
+    el.btnSheetShare.disabled = false;
+    el.btnSheetShare.textContent = orig;
+    if (file && typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    triggerSafeDownload(art);
+  });
+
   async function prefetchArtifactFile(art) {
     try {
       const resp = await fetch(art.download_url, { cache: "no-store" });
@@ -556,8 +614,6 @@
   }
 
   function triggerSafeDownload(art) {
-    // Opening in a new sheet/tab prevents iOS Standalone PWA from getting trapped
-    // on a black preview screen with no back button, and triggers Safari's "要下載嗎？" prompt.
     const a = document.createElement("a");
     a.href = art.download_url;
     a.download = art.filename;
@@ -568,11 +624,11 @@
     a.remove();
   }
 
-  async function handleArtifactAction(art, btn, preferShare) {
+  async function handleArtifactShare(art, btn) {
     const labelSpan = btn.querySelector(".action-label");
     const origLabel = labelSpan ? labelSpan.textContent : "";
 
-    if (preferShare && typeof navigator.share === "function") {
+    if (typeof navigator.share === "function") {
       let file = state.cachedFiles.get(art.download_url);
       if (!file) {
         btn.disabled = true;
@@ -584,15 +640,12 @@
 
       if (file && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
         try {
-          // Pass ONLY `files` (no `title`/`text`) so iOS does not treat it as a multi-item
-          // file+text share and filter out document-only apps like Sticker Maker.
           await navigator.share({ files: [file] });
           return;
         } catch (err) {
           if (err && err.name === "AbortError") {
             return;
           }
-          // Fall through to safe browser download sheet if gesture expired or unsupported
         }
       }
     }
@@ -636,11 +689,10 @@
 
     const supportsFileShare = typeof navigator.share === "function" && typeof File !== "undefined";
 
-    (res.artifacts || []).forEach((art, idx) => {
+    (res.artifacts || []).forEach((art) => {
       const isPrimaryWastickers = art.kind === "wastickers";
 
       if (isPrimaryWastickers) {
-        // Pre-fetch in background so tapping triggers iOS Share Sheet instantaneously
         if (supportsFileShare) {
           prefetchArtifactFile(art);
         }
@@ -648,29 +700,43 @@
         const primaryBtn = document.createElement("button");
         primaryBtn.type = "button";
         primaryBtn.className = "action-link action-wa";
-        const btnText = supportsFileShare
-          ? art.label.replace("下載 WhatsApp 貼圖包", "傳到 Sticker Maker／儲存")
+        const btnText = isIOS
+          ? art.label.replace("下載 WhatsApp 貼圖包", "在 Sticker Maker 開啟")
           : art.label;
         primaryBtn.innerHTML = `
           <span class="action-label">${escapeHtml(btnText)}</span>
           <span class="action-meta">${formatSize(art.size_bytes)}</span>
         `;
-        primaryBtn.addEventListener("click", () => handleArtifactAction(art, primaryBtn, true));
+        primaryBtn.addEventListener("click", () => {
+          if (isIOS) {
+            openPreviewSheet(art);
+          } else {
+            triggerSafeDownload(art);
+          }
+        });
         actionsWrap.appendChild(primaryBtn);
 
         if (supportsFileShare) {
-          const dlLink = document.createElement("a");
-          dlLink.className = "action-link action-secondary";
-          dlLink.href = art.download_url;
-          dlLink.download = art.filename;
-          dlLink.target = "_blank";
-          dlLink.rel = "noopener";
-          dlLink.innerHTML = `
-            <span class="action-label">改用瀏覽器直接下載 (.wastickers)</span>
+          const shareBtn = document.createElement("button");
+          shareBtn.type = "button";
+          shareBtn.className = "action-link action-secondary";
+          shareBtn.innerHTML = `
+            <span class="action-label">儲存至「檔案」／分享 (.wastickers)</span>
             <span class="action-meta">${formatSize(art.size_bytes)}</span>
           `;
-          actionsWrap.appendChild(dlLink);
+          shareBtn.addEventListener("click", () => handleArtifactShare(art, shareBtn));
+          actionsWrap.appendChild(shareBtn);
         }
+      } else if (isIOS && isStandalone && supportsFileShare) {
+        const zipBtn = document.createElement("button");
+        zipBtn.type = "button";
+        zipBtn.className = "action-link action-secondary";
+        zipBtn.innerHTML = `
+          <span class="action-label">${escapeHtml(art.label)}</span>
+          <span class="action-meta">${formatSize(art.size_bytes)}</span>
+        `;
+        zipBtn.addEventListener("click", () => handleArtifactShare(art, zipBtn));
+        actionsWrap.appendChild(zipBtn);
       } else {
         const secondaryLink = document.createElement("a");
         secondaryLink.className = "action-link action-secondary";
@@ -690,8 +756,9 @@
 
     const tip = document.createElement("p");
     tip.className = "result-tip";
-    tip.textContent =
-      "按綠色掣會彈出手機分享選單，可直接揀「Sticker Maker」（Viko & Co）或「儲存到檔案」，唔會跳離畫面；如用瀏覽器下載亦會開新視窗方便返回。";
+    tip.textContent = isIOS
+      ? "按綠色掣會喺內置預覽框載入「在『Sticker Maker』開啟」（頂部有「← 返回」掣唔會卡死）；亦可改按「儲存至檔案」後由檔案 App 打開。"
+      : "下載 .wastickers 檔案後，用「Sticker Maker」（Viko & Co）開啟即可加入 WhatsApp。";
     card.appendChild(tip);
 
     if (res.warnings && res.warnings.length) {

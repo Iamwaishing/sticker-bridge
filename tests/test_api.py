@@ -19,7 +19,7 @@ def test_health_and_pwa_assets(monkeypatch):
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "ok"
-        assert body["version"] == "0.2.2"
+        assert body["version"] == "0.2.3"
         assert body["auth_required"] is False
         assert body["telegram_enabled"] is False
         assert body["signal_enabled"] is False
@@ -27,7 +27,10 @@ def test_health_and_pwa_assets(monkeypatch):
         assert {t["name"] for t in body["targets"]} == {"whatsapp"}
 
         assert tc.get("/").status_code == 200
-        assert tc.get("/manifest.json").status_code == 200
+        assert tc.get("/app/").status_code == 200
+        manifest_resp = tc.get("/manifest.json")
+        assert manifest_resp.status_code == 200
+        assert manifest_resp.json()["scope"] == "/app/"
         assert tc.get("/sw.js").status_code == 200
         icon_resp = tc.get("/apple-touch-icon.png")
         assert icon_resp.status_code == 200
@@ -37,7 +40,7 @@ def test_health_and_pwa_assets(monkeypatch):
         upd = tc.get("/api/check-update", params={"client_version": "0.1.0"})
         assert upd.status_code == 200
         assert upd.json()["client_outdated"] is True
-        assert upd.json()["current_version"] == "0.2.2"
+        assert upd.json()["current_version"] == "0.2.3"
 
 
 def test_app_password_lock_flow(monkeypatch):
@@ -136,3 +139,59 @@ def test_local_upload_and_whatsapp_conversion_flow(monkeypatch):
         dl = tc.get(arts[0]["download_url"])
         assert dl.status_code == 200
         assert len(dl.content) > 100
+        assert "attachment" in dl.headers.get("content-disposition", "").lower()
+
+        inline_resp = tc.get(arts[0]["open_url"])
+        assert inline_resp.status_code == 200
+        assert inline_resp.content == dl.content
+        assert "inline" in inline_resp.headers.get("content-disposition", "").lower()
+
+
+def test_signed_download_token_when_password_enabled(monkeypatch):
+    monkeypatch.setenv("APP_PASSWORD", "pin-token-test-2026")
+    files = []
+    for i in range(3):
+        buf = io.BytesIO()
+        im = Image.new("RGBA", (180, 180), (40 * i, 150, 90, 255))
+        im.save(buf, format="PNG")
+        files.append(("files", (f"t_{i}.png", buf.getvalue(), "image/png")))
+
+    with TestClient(app) as tc:
+        assert tc.post("/api/auth/login", json={"password": "pin-token-test-2026"}).status_code == 200
+        up = tc.post("/api/upload-local", files=files, data={"title": "Signed Test", "author": "Tester"})
+        assert up.status_code == 200
+        conv = tc.post(
+            "/api/convert",
+            json={"local_pack_id": up.json()["pack_id"], "targets": ["whatsapp"]},
+        )
+        assert conv.status_code == 200
+        job_id = conv.json()["job_id"]
+
+        status = None
+        for _ in range(50):
+            jr = tc.get(f"/api/jobs/{job_id}")
+            assert jr.status_code == 200
+            status = jr.json()
+            if status["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.1)
+        assert status and status["status"] == "completed"
+        art = status["results"]["whatsapp"]["artifacts"][0]
+        assert "?dl=" in art["download_url"]
+        assert "?dl=" in art["open_url"]
+
+        # Log out (simulating isolated Safari / SFSafariViewController cookie jar)
+        assert tc.post("/api/auth/logout").status_code == 200
+
+        # Without ?dl= token, download & open are rejected with 401
+        bare_download = art["download_url"].split("?", 1)[0]
+        bare_open = art["open_url"].split("?", 1)[0]
+        assert tc.get(bare_download).status_code == 401
+        assert tc.get(bare_open).status_code == 401
+        assert tc.get(f"{bare_download}?dl=9999999999.deadbeef").status_code == 401
+
+        # With valid signed ?dl= token, both succeed even without session cookie
+        assert tc.get(art["download_url"]).status_code == 200
+        ok_inline = tc.get(art["open_url"])
+        assert ok_inline.status_code == 200
+        assert "inline" in ok_inline.headers.get("content-disposition", "").lower()

@@ -109,6 +109,38 @@ async def require_auth(request: Request) -> None:
         raise HTTPException(status_code=401, detail="請先輸入存取密碼解鎖。")
 
 
+DOWNLOAD_TOKEN_TTL_SECONDS = 1800  # 30 minutes
+
+
+def _sign_download_token(job_id: str, filename: str, expiry_ts: int, secret: str) -> str:
+    msg = f"sb_dl_v1:{job_id}:{filename}:{expiry_ts}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    return f"{expiry_ts}.{sig}"
+
+
+def _verify_download_token(token: str | None, job_id: str, filename: str, secret: str) -> bool:
+    if not token or "." not in token:
+        return False
+    exp_str, provided_sig = token.split(".", 1)
+    try:
+        expiry_ts = int(exp_str)
+    except ValueError:
+        return False
+    if expiry_ts < int(time.time()):
+        return False
+    expected = _sign_download_token(job_id, filename, expiry_ts, secret).split(".", 1)[1]
+    return hmac.compare_digest(provided_sig, expected)
+
+
+def _is_download_authorized(request: Request, job_id: str, filename: str, dl_token: str | None) -> bool:
+    secret = _get_app_password()
+    if not secret:
+        return True
+    if _is_authenticated(request):
+        return True
+    return _verify_download_token(dl_token, job_id, filename, secret)
+
+
 @dataclass
 class ConversionJob:
     job_id: str
@@ -470,6 +502,15 @@ async def api_convert(req: ConvertRequest) -> dict[str, Any]:
     return {"job_id": job_id, "status": job.status}
 
 
+def _artifact_query(job_id: str, filename: str) -> str:
+    secret = _get_app_password()
+    if not secret:
+        return ""
+    exp = int(time.time()) + DOWNLOAD_TOKEN_TTL_SECONDS
+    token = _sign_download_token(job_id, Path(filename).name, exp, secret)
+    return f"?dl={token}"
+
+
 @app.get("/api/jobs/{job_id}", dependencies=[Depends(require_auth)])
 async def api_job_status(job_id: str) -> dict[str, Any]:
     job = _JOBS.get(job_id)
@@ -478,6 +519,20 @@ async def api_job_status(job_id: str) -> dict[str, Any]:
 
     serialized_results: dict[str, Any] = {}
     for t_name, res in job.results.items():
+        artifacts_payload = []
+        for a in res.artifacts:
+            qs = _artifact_query(job_id, a.filename)
+            artifacts_payload.append(
+                {
+                    "label": a.label,
+                    "filename": a.filename,
+                    "mime_type": a.mime_type,
+                    "size_bytes": a.size_bytes,
+                    "kind": a.kind,
+                    "download_url": f"/api/download/{job_id}/{a.filename}{qs}",
+                    "open_url": f"/api/open/{job_id}/{a.filename}{qs}",
+                }
+            )
         serialized_results[t_name] = {
             "target": res.target,
             "success": res.success,
@@ -486,17 +541,7 @@ async def api_job_status(job_id: str) -> dict[str, Any]:
             "warnings": res.warnings,
             "error": res.error,
             "stats": res.stats,
-            "artifacts": [
-                {
-                    "label": a.label,
-                    "filename": a.filename,
-                    "mime_type": a.mime_type,
-                    "size_bytes": a.size_bytes,
-                    "kind": a.kind,
-                    "download_url": f"/api/download/{job_id}/{a.filename}",
-                }
-                for a in res.artifacts
-            ],
+            "artifacts": artifacts_payload,
             "links": [
                 {
                     "label": ln.label,
@@ -520,12 +565,18 @@ async def api_job_status(job_id: str) -> dict[str, Any]:
     }
 
 
-@app.get("/api/download/{job_id}/{filename}", dependencies=[Depends(require_auth)])
-async def api_download(job_id: str, filename: str) -> FileResponse:
+def _resolve_artifact_file(
+    request: Request,
+    job_id: str,
+    filename: str,
+    dl: str | None,
+) -> tuple[Path, str, str]:
+    safe_name = Path(filename).name
+    if not _is_download_authorized(request, job_id, safe_name, dl):
+        raise HTTPException(status_code=401, detail="請先輸入存取密碼解鎖。")
     job = _JOBS.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="下載連結已過期。")
-    safe_name = Path(filename).name
     target_path = job.work_dir / safe_name
     if not target_path.exists() or not target_path.is_file():
         raise HTTPException(status_code=404, detail="找不到檔案。")
@@ -534,10 +585,40 @@ async def api_download(job_id: str, filename: str) -> FileResponse:
         if safe_name.endswith(".wastickers")
         else "application/zip"
     )
+    return target_path, safe_name, media_type
+
+
+@app.get("/api/download/{job_id}/{filename}")
+async def api_download(
+    request: Request,
+    job_id: str,
+    filename: str,
+    dl: str | None = Query(default=None),
+) -> FileResponse:
+    target_path, safe_name, media_type = _resolve_artifact_file(request, job_id, filename, dl)
     return FileResponse(
         path=target_path,
         filename=safe_name,
         media_type=media_type,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@app.get("/api/open/{job_id}/{filename}")
+async def api_open_artifact(
+    request: Request,
+    job_id: str,
+    filename: str,
+    dl: str | None = Query(default=None),
+) -> FileResponse:
+    """Serve .wastickers inline so iOS WebKit renders its native 'Open in Sticker Maker' view inside an in-app modal frame."""
+    target_path, safe_name, media_type = _resolve_artifact_file(request, job_id, filename, dl)
+    return FileResponse(
+        path=target_path,
+        filename=safe_name,
+        media_type=media_type,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "no-store, max-age=0"},
     )
 
 
@@ -546,6 +627,8 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
+@app.get("/app")
+@app.get("/app/")
 async def index() -> FileResponse:
     return FileResponse(
         STATIC_DIR / "index.html",
