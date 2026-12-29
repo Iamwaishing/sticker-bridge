@@ -1,6 +1,6 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.1";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.2";
 
   // Hard lock all iOS/mobile zoom gestures (pinch, double-tap, wheel zoom)
   ["gesturestart", "gesturechange", "gestureend"].forEach((evt) => {
@@ -584,10 +584,9 @@
 
       if (file && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
         try {
-          await navigator.share({
-            files: [file],
-            title: art.filename,
-          });
+          // Pass ONLY `files` (no `title`/`text`) so iOS does not treat it as a multi-item
+          // file+text share and filter out document-only apps like Sticker Maker.
+          await navigator.share({ files: [file] });
           return;
         } catch (err) {
           if (err && err.name === "AbortError") {
