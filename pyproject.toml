@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sticker-bridge"
-version = "0.3.0"
+version = "0.3.1"
 description = "Mobile-first extensible sticker converter & uploader (Kakao -> WhatsApp, Telegram, Signal)"
 readme = "README.md"
 requires-python = ">=3.10"

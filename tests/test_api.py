@@ -19,7 +19,7 @@ def test_health_and_pwa_assets(monkeypatch):
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "ok"
-        assert body["version"] == "0.3.0"
+        assert body["version"] == "0.3.1"
         assert body["auth_required"] is False
         assert body["telegram_enabled"] is False
         assert body["signal_enabled"] is False
@@ -40,7 +40,7 @@ def test_health_and_pwa_assets(monkeypatch):
         upd = tc.get("/api/check-update", params={"client_version": "0.1.0"})
         assert upd.status_code == 200
         assert upd.json()["client_outdated"] is True
-        assert upd.json()["current_version"] == "0.3.0"
+        assert upd.json()["current_version"] == "0.3.1"
 
 
 def test_app_password_lock_flow(monkeypatch):

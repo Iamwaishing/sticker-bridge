@@ -1,5 +1,5 @@
 (() => {
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.3.0";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.3.1";
   const isIOS =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -45,6 +45,7 @@
     authenticated: true,
     buildSha: "",
     cachedFiles: new Map(),
+    prefetchPromises: new Map(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -286,6 +287,7 @@
     state.pack = null;
     state.selected.clear();
     state.cachedFiles.clear();
+    state.prefetchPromises.clear();
     el.inputUrl.value = "";
     el.inputFiles.value = "";
     syncUrlInputUi();
@@ -668,56 +670,120 @@
     state.pollTimer = setInterval(tick, 800);
   }
 
-  async function prefetchArtifactFile(art) {
-    try {
-      const resp = await fetch(art.download_url, { cache: "no-store" });
-      if (!resp.ok) return null;
-      const blob = await resp.blob();
-      const file = new File([blob], art.filename, {
-        type: art.mime_type || "application/octet-stream",
-      });
-      state.cachedFiles.set(art.download_url, file);
-      return file;
-    } catch {
-      return null;
+  function buildShareableFile(blob, art) {
+    const primaryType = art.mime_type || "application/octet-stream";
+    let file = new File([blob], art.filename, { type: primaryType });
+    if (
+      typeof navigator.canShare === "function" &&
+      !navigator.canShare({ files: [file] }) &&
+      primaryType !== "application/octet-stream"
+    ) {
+      const fallback = new File([blob], art.filename, { type: "application/octet-stream" });
+      if (navigator.canShare({ files: [fallback] })) {
+        file = fallback;
+      }
     }
+    return file;
+  }
+
+  function prefetchArtifactFile(art) {
+    const existing = state.cachedFiles.get(art.download_url);
+    if (existing) return Promise.resolve(existing);
+
+    const inflight = state.prefetchPromises.get(art.download_url);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const resp = await fetch(art.download_url, { cache: "no-store" });
+        if (!resp.ok) return null;
+        const blob = await resp.blob();
+        const file = buildShareableFile(blob, art);
+        state.cachedFiles.set(art.download_url, file);
+        return file;
+      } catch {
+        return null;
+      } finally {
+        state.prefetchPromises.delete(art.download_url);
+      }
+    })();
+
+    state.prefetchPromises.set(art.download_url, task);
+    return task;
   }
 
   function triggerSafeDownload(art) {
-    const a = document.createElement("a");
-    a.href = art.download_url;
-    a.download = art.filename;
-    a.target = "_blank";
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    // Avoid target="_blank" after async waits because iOS Safari silently blocks popup clicks.
+    window.location.assign(art.download_url);
   }
 
-  async function handleArtifactShare(art, btn) {
+  function handleArtifactShare(art, btn) {
     const labelSpan = btn.querySelector(".action-label");
-    const origLabel = labelSpan ? labelSpan.textContent : "";
+    const metaSpan = btn.querySelector(".action-meta");
+    const baseLabel = btn.dataset.baseLabel || (labelSpan ? labelSpan.textContent : art.label);
 
     if (typeof navigator.share === "function") {
-      let file = state.cachedFiles.get(art.download_url);
-      if (!file) {
-        btn.disabled = true;
-        if (labelSpan) labelSpan.textContent = "準備檔案中...";
-        file = await prefetchArtifactFile(art);
-        btn.disabled = false;
-        if (labelSpan) labelSpan.textContent = origLabel;
+      const cached = state.cachedFiles.get(art.download_url);
+      if (cached) {
+        // Call navigator.share synchronously inside the click handler (zero await before share)
+        // so iOS transient user-activation never expires.
+        if (!navigator.canShare || navigator.canShare({ files: [cached] })) {
+          navigator
+            .share({ files: [cached] })
+            .then(() => {
+              if (labelSpan) labelSpan.textContent = baseLabel;
+            })
+            .catch((err) => {
+              if (err && err.name === "AbortError") return;
+              showToast("改用直接下載檔案...");
+              triggerSafeDownload(art);
+            });
+          return;
+        }
+        triggerSafeDownload(art);
+        return;
       }
 
-      if (file && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-        try {
-          await navigator.share({ files: [file] });
-          return;
-        } catch (err) {
-          if (err && err.name === "AbortError") {
+      // Not cached yet: finish the single shared download, then share (or prompt one-tap save if gesture expired)
+      btn.disabled = true;
+      if (labelSpan) labelSpan.textContent = "載入檔案中...";
+      prefetchArtifactFile(art)
+        .then(async (file) => {
+          btn.disabled = false;
+          if (metaSpan) metaSpan.textContent = `已就緒 · ${formatSize(art.size_bytes)}`;
+          if (!file) {
+            if (labelSpan) labelSpan.textContent = baseLabel;
+            if (metaSpan) metaSpan.textContent = formatSize(art.size_bytes);
+            showToast("下載失敗，檔案可能已過期，請重新轉換。");
             return;
           }
-        }
-      }
+          if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file] });
+              if (labelSpan) labelSpan.textContent = baseLabel;
+              return;
+            } catch (err) {
+              if (err && err.name === "AbortError") {
+                if (labelSpan) labelSpan.textContent = baseLabel;
+                return;
+              }
+              if (err && err.name === "NotAllowedError") {
+                // Download took longer than iOS gesture window; file is now cached for instant next tap
+                if (labelSpan) labelSpan.textContent = "已準備好！再點按一下儲存";
+                showToast("檔案已載入完成，請再點按一下儲存！");
+                return;
+              }
+            }
+          }
+          if (labelSpan) labelSpan.textContent = baseLabel;
+          triggerSafeDownload(art);
+        })
+        .catch(() => {
+          btn.disabled = false;
+          if (labelSpan) labelSpan.textContent = baseLabel;
+          showToast("載入檔案失敗，請重試。");
+        });
+      return;
     }
 
     triggerSafeDownload(art);
@@ -728,6 +794,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = isPrimary ? "action-link action-wa" : "action-link action-secondary";
+      btn.dataset.baseLabel = art.label;
       btn.innerHTML = `
         <span class="action-label">${escapeHtml(art.label)}</span>
         <span class="action-meta">${formatSize(art.size_bytes)}</span>
@@ -746,9 +813,21 @@
     return link;
   }
 
+  function startBackgroundPreload(art, btn) {
+    const metaSpan = btn.querySelector(".action-meta");
+    if (metaSpan) metaSpan.textContent = `準備中 · ${formatSize(art.size_bytes)}`;
+    prefetchArtifactFile(art).then((file) => {
+      if (!metaSpan) return;
+      metaSpan.textContent = file
+        ? `已就緒 · ${formatSize(art.size_bytes)}`
+        : formatSize(art.size_bytes);
+    });
+  }
+
   function renderResults(results) {
     el.jobResults.innerHTML = "";
     state.cachedFiles.clear();
+    state.prefetchPromises.clear();
     const res = results.whatsapp;
     if (!res) return;
 
@@ -792,10 +871,11 @@
       const individualPacks = artifacts.filter((a) => a.kind !== "batch_zip");
 
       if (batchZip) {
-        if (useShareSheet && batchZip.size_bytes <= 60 * 1024 * 1024) {
-          prefetchArtifactFile(batchZip);
+        const primaryCtrl = buildArtifactControl(batchZip, true, useShareSheet);
+        actionsWrap.appendChild(primaryCtrl);
+        if (useShareSheet && batchZip.size_bytes <= 80 * 1024 * 1024) {
+          startBackgroundPreload(batchZip, primaryCtrl);
         }
-        actionsWrap.appendChild(buildArtifactControl(batchZip, true, useShareSheet));
       }
       card.appendChild(actionsWrap);
 
@@ -817,10 +897,11 @@
     } else {
       artifacts.forEach((art) => {
         const isPrimaryWastickers = art.kind === "wastickers";
+        const ctrl = buildArtifactControl(art, isPrimaryWastickers, useShareSheet);
+        actionsWrap.appendChild(ctrl);
         if (useShareSheet && isPrimaryWastickers) {
-          prefetchArtifactFile(art);
+          startBackgroundPreload(art, ctrl);
         }
-        actionsWrap.appendChild(buildArtifactControl(art, isPrimaryWastickers, useShareSheet));
       });
       card.appendChild(actionsWrap);
     }
