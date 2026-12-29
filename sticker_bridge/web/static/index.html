@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#F7F6F2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Sticker Bridge" />
+  <meta name="description" content="手機直接將 Kakao 等貼圖轉換成 WhatsApp、Telegram、Signal 動態貼圖包，支援一鍵匯入與自動上架。" />
+  <title>Sticker Bridge — 跨平台貼圖轉換器</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="/static/icon.svg" alt="" class="brand-icon" width="34" height="34" />
+        <div class="brand-copy">
+          <span class="brand-name">Sticker Bridge</span>
+          <span class="brand-sub">Kakao → WhatsApp · TG · Signal</span>
+        </div>
+      </div>
+      <button type="button" id="btn-open-settings" class="icon-btn" aria-label="開啟自動上架憑證設定">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span class="settings-label">上架設定</span>
+        <span id="cred-dot" class="cred-dot hidden" title="已設定憑證"></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero & Input -->
+    <section class="hero-card" aria-label="貼圖來源輸入">
+      <div class="hero-head">
+        <h1>手機一鍵轉移貼圖包</h1>
+        <p class="hero-desc">貼上 Kakao 貼圖連結（或者由手機相簿揀動圖），自動轉成合規格嘅 WhatsApp、Telegram 同 Signal 貼圖。</p>
+      </div>
+
+      <div class="source-tabs" role="tablist" aria-label="來源方式">
+        <button type="button" id="tab-url" class="tab-btn active" role="tab" aria-selected="true">貼上連結 (Kakao)</button>
+        <button type="button" id="tab-upload" class="tab-btn" role="tab" aria-selected="false">手機選圖上傳</button>
+      </div>
+
+      <!-- URL Panel -->
+      <div id="panel-url" class="input-panel">
+        <label for="input-url" class="sr-only">Kakao 貼圖網址</label>
+        <div class="url-row">
+          <input
+            id="input-url"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="貼上 https://e.kakao.com/t/..."
+          />
+          <button type="button" id="btn-paste" class="btn-soft">貼上</button>
+        </div>
+        <div class="url-actions">
+          <button type="button" id="btn-fetch" class="btn-primary">
+            <span class="btn-text">抓取貼圖預覽</span>
+          </button>
+          <button type="button" id="btn-demo" class="btn-ghost">試用範例：망그러진 곰</button>
+        </div>
+        <div class="source-chips" id="source-chips">
+          <span class="chip chip-kakao">KakaoTalk 動圖預覽</span>
+          <span class="chip">本機相簿 / GIF / WebP</span>
+          <span class="chip chip-muted">+ 模組化架構（之後易加 LINE 等）</span>
+        </div>
+      </div>
+
+      <!-- Local Mobile Upload Panel -->
+      <div id="panel-upload" class="input-panel hidden">
+        <label for="input-files" class="upload-dropzone" id="upload-dropzone">
+          <input
+            id="input-files"
+            type="file"
+            accept="image/png,image/webp,image/gif,image/jpeg,.webp,.png,.gif,.apng"
+            multiple
+            hidden
+          />
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <strong>點呢度由手機相簿／檔案揀圖</strong>
+          <span>支援多選 PNG、WebP、GIF、APNG</span>
+        </label>
+      </div>
+
+      <div id="fetch-error" class="alert-error hidden" role="alert"></div>
+    </section>
+
+    <!-- Pack Preview & Sticker Selection -->
+    <section id="section-pack" class="card hidden" aria-label="貼圖包預覽與選擇">
+      <div class="pack-header">
+        <img id="pack-cover" class="pack-cover" src="" alt="貼圖封面" />
+        <div class="pack-meta">
+          <div class="pack-badges">
+            <span id="pack-source-badge" class="badge badge-kakao">KAKAO</span>
+            <span id="pack-anim-badge" class="badge badge-anim">動態貼圖</span>
+            <span id="pack-count-badge" class="badge">24 張</span>
+          </div>
+          <div class="meta-inputs">
+            <input id="input-pack-title" type="text" class="inline-field title-field" placeholder="貼圖包名稱" maxlength="64" aria-label="貼圖包名稱" />
+            <input id="input-pack-author" type="text" class="inline-field author-field" placeholder="作者名稱" maxlength="64" aria-label="作者名稱" />
+          </div>
+        </div>
+      </div>
+
+      <div class="selection-bar">
+        <div class="selection-left">
+          <span id="selected-counter" class="selection-count">已選 24 / 24 張</span>
+          <button type="button" id="btn-select-all" class="text-btn">全選</button>
+          <button type="button" id="btn-select-none" class="text-btn">全不選</button>
+        </div>
+        <label class="toggle-inline">
+          <input type="checkbox" id="chk-force-static" />
+          <span>只轉靜態</span>
+        </label>
+      </div>
+
+      <div id="sticker-grid" class="sticker-grid" role="list"></div>
+    </section>
+
+    <!-- Target Platforms -->
+    <section id="section-targets" class="card hidden" aria-label="選擇目標平台">
+      <div class="section-head">
+        <h2>選擇轉換目標</h2>
+        <div class="emoji-row">
+          <label for="input-emoji">預設 Emoji</label>
+          <input id="input-emoji" type="text" value="😊" maxlength="8" class="emoji-input" />
+        </div>
+      </div>
+
+      <div class="target-list">
+        <!-- WhatsApp -->
+        <div class="target-card selected" data-target="whatsapp" id="card-target-whatsapp">
+          <div class="target-main">
+            <label class="target-check">
+              <input type="checkbox" id="chk-target-whatsapp" value="whatsapp" checked />
+              <span class="platform-dot dot-wa">WA</span>
+              <span class="target-info">
+                <strong>WhatsApp</strong>
+                <small>512×512 動態 WebP · 輸出 .wastickers 一鍵匯入包</small>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Telegram -->
+        <div class="target-card selected" data-target="telegram" id="card-target-telegram">
+          <div class="target-main">
+            <label class="target-check">
+              <input type="checkbox" id="chk-target-telegram" value="telegram" checked />
+              <span class="platform-dot dot-tg">TG</span>
+              <span class="target-info">
+                <strong>Telegram</strong>
+                <small>512px VP9 透明 WebM (≤ 256 KB) + ZIP</small>
+              </span>
+            </label>
+          </div>
+          <div class="target-sub">
+            <label class="switch-row">
+              <input type="checkbox" id="chk-tg-upload" />
+              <span>用 Bot API 一鍵自動建包（直出 <code>t.me/addstickers</code> 連結）</span>
+            </label>
+            <button type="button" class="link-btn" data-open-cred="telegram">設定 Bot 憑證</button>
+          </div>
+        </div>
+
+        <!-- Signal -->
+        <div class="target-card selected" data-target="signal" id="card-target-signal">
+          <div class="target-main">
+            <label class="target-check">
+              <input type="checkbox" id="chk-target-signal" value="signal" checked />
+              <span class="platform-dot dot-sig">SG</span>
+              <span class="target-info">
+                <strong>Signal</strong>
+                <small>512×512 壓縮 APNG (≤ 300 KiB) + ZIP</small>
+              </span>
+            </label>
+          </div>
+          <div class="target-sub">
+            <label class="switch-row">
+              <input type="checkbox" id="chk-signal-upload" />
+              <span>加密自動上傳至 Signal（直出 <code>signal.art</code> 安裝連結）</span>
+            </label>
+            <button type="button" class="link-btn" data-open-cred="signal">設定 Signal 憑證</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Progress & Results -->
+    <section id="section-job" class="card hidden" aria-label="轉換進度與結果">
+      <div id="job-progress-box" class="progress-box">
+        <div class="progress-head">
+          <strong id="job-status-title">正在處理貼圖...</strong>
+          <span id="job-percent" class="progress-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="job-progress-bar" class="progress-fill" style="width: 6%"></div>
+        </div>
+        <p id="job-status-msg" class="progress-msg">準備下載與轉檔中，動態 APNG／VP9 壓縮需時約十數秒...</p>
+      </div>
+
+      <div id="job-error" class="alert-error hidden" role="alert"></div>
+      <div id="job-results" class="results-stack hidden"></div>
+    </section>
+  </main>
+
+  <!-- Sticky Mobile Bottom Action Bar -->
+  <div id="sticky-bar" class="sticky-bar hidden">
+    <div class="sticky-bar-inner">
+      <div class="sticky-summary">
+        <strong id="sticky-count">24 張貼圖</strong>
+        <span id="sticky-targets">WhatsApp · Telegram · Signal</span>
+      </div>
+      <button type="button" id="btn-convert" class="btn-primary btn-convert">開始轉換</button>
+    </div>
+  </div>
+
+  <!-- Credentials Bottom Sheet / Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-sheet">
+      <div class="modal-handle"></div>
+      <div class="modal-head">
+        <h2 id="modal-title">自動上架憑證設定</h2>
+        <button type="button" id="btn-close-settings" class="close-btn" aria-label="關閉">✕</button>
+      </div>
+      <p class="modal-note">
+        憑證只會儲存在你手機瀏覽器的本機儲存空間（<code>localStorage</code>），僅在你勾選「自動上架」時傳送去對應官方 API。如果只係下載檔案（.wastickers / ZIP），可以完全唔填。
+      </p>
+
+      <div class="cred-group" id="cred-group-telegram">
+        <h3>Telegram Bot API（出 t.me/addstickers 連結）</h3>
+        <label class="field-label">
+          <span>Bot Token（向 @BotFather 申請）</span>
+          <input id="cred-tg-token" type="password" placeholder="123456789:AAH..." autocomplete="off" />
+        </label>
+        <label class="field-label">
+          <span>你的 Telegram 數字 User ID（向 @userinfobot 查詢）</span>
+          <input id="cred-tg-userid" type="text" inputmode="numeric" placeholder="例如 123456789" autocomplete="off" />
+        </label>
+        <p id="server-tg-hint" class="server-hint hidden">✓ 伺服器已預設 Telegram 憑證，留空會直接用伺服器設定。</p>
+      </div>
+
+      <div class="cred-group" id="cred-group-signal">
+        <h3>Signal 加密上傳（出 signal.art 連結）</h3>
+        <label class="field-label">
+          <span>Signal UUID（<code>uuid_id</code>）</span>
+          <input id="cred-sig-uuid" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" />
+        </label>
+        <label class="field-label">
+          <span>Signal Password</span>
+          <input id="cred-sig-pass" type="password" placeholder="從 Signal Desktop DevTools 取得" autocomplete="off" />
+        </label>
+        <p id="server-sig-hint" class="server-hint hidden">✓ 伺服器已預設 Signal 憑證，留空會直接用伺服器設定。</p>
+        <details class="help-details">
+          <summary>點樣取得 Signal UUID 同 Password？</summary>
+          <p>喺電腦用 <code>--enable-dev-tools</code> 啟動 Signal Desktop，開 DevTools Console 切換到 Electron Isolated Context，輸入 <code>window.reduxStore.getState().items.uuid_id</code> 同 <code>password</code> 即可複製一次長用。</p>
+        </details>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-clear-creds" class="btn-ghost">清除本機紀錄</button>
+        <button type="button" id="btn-save-creds" class="btn-primary">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
