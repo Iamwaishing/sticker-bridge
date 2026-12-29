@@ -1,6 +1,6 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
-  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.4";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.5";
   const isIOS =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -635,84 +635,45 @@
     actionsWrap.className = "result-actions";
 
     const supportsFileShare = typeof navigator.share === "function" && typeof File !== "undefined";
-    const isLegacyIOSIcon = isIOS && isStandalone && !window.location.pathname.startsWith("/app");
+    const useShareSheet = isIOS && isStandalone && supportsFileShare;
 
     (res.artifacts || []).forEach((art) => {
       const isPrimaryWastickers = art.kind === "wastickers";
 
-      if (isPrimaryWastickers) {
-        if (supportsFileShare) {
+      if (useShareSheet) {
+        if (isPrimaryWastickers) {
           prefetchArtifactFile(art);
         }
-
-        const primaryLink = document.createElement("a");
-        primaryLink.className = "action-link action-wa";
-        primaryLink.href = art.download_url;
-        primaryLink.download = art.filename;
-        primaryLink.target = "_blank";
-        primaryLink.rel = "noopener";
-        const btnText = isIOS
-          ? art.label.replace("下載 WhatsApp 貼圖包", "在 Sticker Maker 開啟")
-          : art.label;
-        primaryLink.innerHTML = `
-          <span class="action-label">${escapeHtml(btnText)}</span>
-          <span class="action-meta">${formatSize(art.size_bytes)}</span>
-        `;
-        actionsWrap.appendChild(primaryLink);
-
-        if (supportsFileShare) {
-          const shareBtn = document.createElement("button");
-          shareBtn.type = "button";
-          shareBtn.className = "action-link action-secondary";
-          shareBtn.innerHTML = `
-            <span class="action-label">儲存至「檔案」／分享 (.wastickers)</span>
-            <span class="action-meta">${formatSize(art.size_bytes)}</span>
-          `;
-          shareBtn.addEventListener("click", () => handleArtifactShare(art, shareBtn));
-          actionsWrap.appendChild(shareBtn);
-        }
-      } else if (isIOS && isStandalone && supportsFileShare) {
-        const zipBtn = document.createElement("button");
-        zipBtn.type = "button";
-        zipBtn.className = "action-link action-secondary";
-        zipBtn.innerHTML = `
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = isPrimaryWastickers ? "action-link action-wa" : "action-link action-secondary";
+        btn.innerHTML = `
           <span class="action-label">${escapeHtml(art.label)}</span>
           <span class="action-meta">${formatSize(art.size_bytes)}</span>
         `;
-        zipBtn.addEventListener("click", () => handleArtifactShare(art, zipBtn));
-        actionsWrap.appendChild(zipBtn);
+        btn.addEventListener("click", () => handleArtifactShare(art, btn));
+        actionsWrap.appendChild(btn);
       } else {
-        const secondaryLink = document.createElement("a");
-        secondaryLink.className = "action-link action-secondary";
-        secondaryLink.href = art.download_url;
-        secondaryLink.download = art.filename;
-        secondaryLink.target = "_blank";
-        secondaryLink.rel = "noopener";
-        secondaryLink.innerHTML = `
+        const link = document.createElement("a");
+        link.className = isPrimaryWastickers ? "action-link action-wa" : "action-link action-secondary";
+        link.href = art.download_url;
+        link.download = art.filename;
+        link.innerHTML = `
           <span class="action-label">${escapeHtml(art.label)}</span>
           <span class="action-meta">${formatSize(art.size_bytes)}</span>
         `;
-        actionsWrap.appendChild(secondaryLink);
+        actionsWrap.appendChild(link);
       }
     });
 
     card.appendChild(actionsWrap);
 
-    if (isIOS && isStandalone) {
-      const notice = document.createElement("div");
-      notice.className = "result-notice";
-      notice.innerHTML = isLegacyIOSIcon
-        ? "<strong>iPhone 主畫面小提示：</strong>長按上方綠色掣即可彈出「在『Sticker Maker』開啟」而唔會卡死；如果想直接撳落去都有原生返回／「完成」掣，請刪除舊主畫面圖示，再用 Safari 重新「加入主畫面」一次。"
-        : "<strong>iPhone 提示：</strong>如直接撳綠色掣彈全螢幕，可以從螢幕最左邊向右掃返上一頁，或長按綠色掣直接彈出「在『Sticker Maker』開啟」。";
-      card.appendChild(notice);
-    } else {
-      const tip = document.createElement("p");
-      tip.className = "result-tip";
-      tip.textContent = isIOS
-        ? "點按綠色掣會問你「要下載嗎？」，下載後點右上角下載箭咀即可一鍵「在『Sticker Maker』開啟」。"
-        : "下載 .wastickers 檔案後，用「Sticker Maker」（Viko & Co）開啟即可加入 WhatsApp。";
-      card.appendChild(tip);
-    }
+    const tip = document.createElement("p");
+    tip.className = "result-tip";
+    tip.textContent = useShareSheet
+      ? "點按下載後揀「儲存至檔案」，再喺檔案 App 點按即可用「Sticker Maker」開啟。"
+      : "下載 .wastickers 檔案後，用「Sticker Maker」（Viko & Co）開啟即可加入 WhatsApp。";
+    card.appendChild(tip);
 
     if (res.warnings && res.warnings.length) {
       const warn = document.createElement("div");

@@ -987,23 +987,6 @@ body {
   flex-shrink: 0;
 }
 
-.result-notice {
-  margin: 10px 0 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: #f2f5ff;
-  border: 1px solid rgba(45, 92, 224, 0.16);
-  color: #213a82;
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.result-notice strong {
-  display: block;
-  margin-bottom: 2px;
-  font-size: 13px;
-}
-
 /* Toast */
 .toast {
   position: fixed;
