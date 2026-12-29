@@ -80,9 +80,27 @@ class WhatsAppTarget(BaseTarget):
         if not encoded:
             return TargetExportResult(target=self.name, success=False, error="沒有可轉換的貼圖。")
 
-        # Generate 96x96 tray icon from the first sticker
+        # Generate 96x96 tray icon from the pack cover (matching what is shown on the web UI)
         tray_path = wa_dir / "tray.png"
-        await asyncio.to_thread(encode_whatsapp_tray, downloaded_items[0][1], tray_path)
+        tray_src = downloaded_items[0][1]
+        cover_url = (pack.metadata.get("cover_static_url") if pack.metadata else None) or pack.cover_url
+        if cover_url and str(cover_url).startswith(("http://", "https://")):
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    c_resp = await client.get(
+                        str(cover_url),
+                        headers={"User-Agent": "Mozilla/5.0", "Referer": pack.source_url or "https://e.kakao.com/"},
+                        follow_redirects=True,
+                    )
+                    if c_resp.status_code == 200 and c_resp.content:
+                        cover_raw = wa_dir / "_cover_raw"
+                        cover_raw.write_bytes(c_resp.content)
+                        tray_src = cover_raw
+            except Exception:
+                pass
+        await asyncio.to_thread(encode_whatsapp_tray, tray_src, tray_path)
 
         any_anim = any(e.is_animated for e in encoded)
         any_static = any(not e.is_animated for e in encoded)

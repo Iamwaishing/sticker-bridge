@@ -19,6 +19,7 @@ def test_health_and_pwa_assets(monkeypatch):
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "ok"
+        assert body["version"] == "0.2.0"
         assert body["auth_required"] is False
         assert body["telegram_enabled"] is False
         assert body["signal_enabled"] is False
@@ -28,6 +29,15 @@ def test_health_and_pwa_assets(monkeypatch):
         assert tc.get("/").status_code == 200
         assert tc.get("/manifest.json").status_code == 200
         assert tc.get("/sw.js").status_code == 200
+        icon_resp = tc.get("/apple-touch-icon.png")
+        assert icon_resp.status_code == 200
+        assert icon_resp.content.startswith(b"\x89PNG")
+
+        # Update check detects outdated client version cleanly
+        upd = tc.get("/api/check-update", params={"client_version": "0.1.0"})
+        assert upd.status_code == 200
+        assert upd.json()["client_outdated"] is True
+        assert upd.json()["current_version"] == "0.2.0"
 
 
 def test_app_password_lock_flow(monkeypatch):

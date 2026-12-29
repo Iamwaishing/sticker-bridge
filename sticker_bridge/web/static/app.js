@@ -1,5 +1,6 @@
 (() => {
   const DEMO_URL = "https://e.kakao.com/t/mangomee-meme-collection?t_obj=search";
+  const CLIENT_VERSION = document.body.dataset.appVersion || "0.2.0";
 
   const state = {
     pack: null,
@@ -8,6 +9,7 @@
     pollTimer: null,
     authRequired: false,
     authenticated: true,
+    buildSha: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -20,6 +22,15 @@
     appShell: $("app-shell"),
     btnClearCache: $("btn-clear-cache"),
     btnLogout: $("btn-logout"),
+
+    updateBanner: $("update-banner"),
+    updateBannerTitle: $("update-banner-title"),
+    updateBannerDesc: $("update-banner-desc"),
+    btnApplyUpdate: $("btn-apply-update"),
+    headerVer: $("header-ver"),
+    footerVersion: $("footer-version"),
+    footerStatus: $("footer-status"),
+    btnCheckUpdate: $("btn-check-update"),
 
     tabUrl: $("tab-url"),
     tabUpload: $("tab-upload"),
@@ -122,6 +133,72 @@
     return data;
   }
 
+  async function purgeBrowserCaches() {
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {}
+  }
+
+  // Version & Update Check
+  async function checkForUpdate(interactive = false) {
+    if (interactive) {
+      el.btnCheckUpdate.classList.add("spinning");
+      el.btnCheckUpdate.disabled = true;
+    }
+    try {
+      const resp = await fetch(`/api/check-update?client_version=${encodeURIComponent(CLIENT_VERSION)}`, {
+        cache: "no-store",
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (data.build_sha) {
+        state.buildSha = data.build_sha;
+        el.footerVersion.textContent = `Sticker Bridge v${CLIENT_VERSION} · ${data.build_sha}`;
+      }
+
+      if (data.client_outdated) {
+        el.updateBannerTitle.textContent = `發現新版本 v${data.current_version}`;
+        el.updateBannerDesc.textContent = "伺服器已更新，按右側按鈕即可載入最新版";
+        el.updateBanner.classList.remove("hidden");
+        el.footerStatus.textContent = `可更新至 v${data.current_version}`;
+        if (interactive) showToast(`發現新版本 v${data.current_version}！`);
+      } else if (data.repo_has_newer) {
+        el.updateBannerTitle.textContent = `GitHub 有新提交（${data.latest_sha}）`;
+        el.updateBannerDesc.textContent = "Railway 正在自動部署中，稍候按此刷新";
+        el.updateBanner.classList.remove("hidden");
+        el.footerStatus.textContent = `新提交 ${data.latest_sha} 部署中`;
+        if (interactive) showToast("GitHub 有新版本，等待 Railway 完成部署");
+      } else {
+        el.updateBanner.classList.add("hidden");
+        el.footerStatus.textContent = "目前已是最新版本";
+        if (interactive) showToast(`已是最新版本 (v${CLIENT_VERSION})`);
+      }
+    } catch {
+      if (interactive) showToast("未能連線檢查更新，請稍後再試");
+    } finally {
+      if (interactive) {
+        el.btnCheckUpdate.classList.remove("spinning");
+        el.btnCheckUpdate.disabled = false;
+      }
+    }
+  }
+
+  el.btnCheckUpdate.addEventListener("click", () => checkForUpdate(true));
+
+  el.btnApplyUpdate.addEventListener("click", async () => {
+    el.btnApplyUpdate.disabled = true;
+    el.btnApplyUpdate.textContent = "更新中...";
+    await purgeBrowserCaches();
+    window.location.reload();
+  });
+
   // Unlock login handler
   el.lockForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -162,11 +239,8 @@
   });
 
   el.btnClearCache.addEventListener("click", async () => {
+    await purgeBrowserCaches();
     try {
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
       localStorage.clear();
       sessionStorage.clear();
     } catch {}
@@ -215,7 +289,6 @@
     }
   });
 
-  // Demo pack
   el.btnDemo.addEventListener("click", () => {
     el.inputUrl.value = DEMO_URL;
     fetchPackFromUrl(DEMO_URL);
@@ -396,7 +469,7 @@
 
     const tick = async () => {
       try {
-        const resp = await fetch(`/api/jobs/${jobId}`);
+        const resp = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
         const data = await readJson(resp, "無法查詢進度");
 
         let pct = 12;
@@ -443,7 +516,7 @@
     const card = document.createElement("div");
     card.className = "result-card";
     const statsText = res.success && res.stats
-      ? `${res.sticker_count} 張 · ${res.stats.format || ""} · 最大 ${res.stats.max_kb} KB`
+      ? `${res.sticker_count} 張 · 最大 ${res.stats.max_kb} KB`
       : "失敗";
 
     let html = `
@@ -470,7 +543,7 @@
         `;
       });
       html += `</div>`;
-      html += `<p class="result-tip">下載 .wastickers 後點開檔案，分享／選擇用「Sticker Maker」（Viko &amp; Co）開啟即可一鍵加入 WhatsApp（匯入後可在手機「檔案 → 下載項目」刪除此檔釋放空間）。</p>`;
+      html += `<p class="result-tip">下載 .wastickers 後點開檔案，分享／選擇用「Sticker Maker」（Viko &amp; Co）開啟即可一鍵加入 WhatsApp。</p>`;
       if (res.warnings && res.warnings.length) {
         html += `<div class="result-warnings">${res.warnings.map(escapeHtml).join("<br/>")}</div>`;
       }
@@ -492,13 +565,21 @@
     return escapeHtml(str).replaceAll('"', "&quot;");
   }
 
-  // Boot: check server health & auth state
-  fetch("/api/health")
+  // Boot: check server health, auth state & silent update check
+  el.headerVer.textContent = `v${CLIENT_VERSION}`;
+  el.footerVersion.textContent = `Sticker Bridge v${CLIENT_VERSION}`;
+
+  fetch("/api/health", { cache: "no-store" })
     .then((r) => r.json())
     .then((data) => {
       state.authRequired = Boolean(data.auth_required);
       state.authenticated = Boolean(data.authenticated);
+      if (data.build_sha) {
+        state.buildSha = data.build_sha;
+        el.footerVersion.textContent = `Sticker Bridge v${CLIENT_VERSION} · ${data.build_sha}`;
+      }
       applyAuthView();
+      checkForUpdate(false);
     })
     .catch(() => applyAuthView());
 

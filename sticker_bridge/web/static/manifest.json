@@ -1,16 +1,22 @@
 {
-  "name": "Sticker Bridge — 跨平台貼圖轉換器",
+  "name": "Sticker Bridge — Kakao 轉 WhatsApp 貼圖",
   "short_name": "Sticker Bridge",
-  "description": "手機一鍵將 Kakao 等貼圖轉成 WhatsApp、Telegram 動態貼圖包",
+  "description": "手機一鍵將 Kakao 等貼圖轉成 WhatsApp 動態貼圖包",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F7F6F2",
-  "theme_color": "#17171B",
+  "theme_color": "#F7F6F2",
   "icons": [
     {
-      "src": "/static/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

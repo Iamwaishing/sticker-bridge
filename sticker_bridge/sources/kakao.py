@@ -121,6 +121,7 @@ class KakaoSource(BaseSource):
             stickers=stickers,
             metadata={
                 "copyright": data.get("copyright"),
+                "cover_static_url": contents.get("mainThumbnailUrl"),
                 "is_mini": bool(contents.get("isMini")),
                 "is_big": bool(contents.get("isBig")),
                 "is_sound": bool(contents.get("isSound")),

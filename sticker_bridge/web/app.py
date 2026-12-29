@@ -186,18 +186,75 @@ class ConvertRequest(BaseModel):
     signal_password: str | None = None
 
 
+def _get_build_sha() -> str:
+    raw = (
+        os.getenv("RAILWAY_GIT_COMMIT_SHA")
+        or os.getenv("RENDER_GIT_COMMIT")
+        or os.getenv("APP_BUILD_SHA")
+        or ""
+    ).strip()
+    return raw[:7] if raw else ""
+
+
 @app.get("/api/health")
 async def health(request: Request) -> dict[str, Any]:
     active_targets = [t for t in list_targets() if _is_target_enabled(t["name"])]
     return {
         "status": "ok",
         "version": __version__,
+        "build_sha": _get_build_sha(),
         "auth_required": bool(_get_app_password()),
         "authenticated": _is_authenticated(request),
         "telegram_enabled": _is_telegram_enabled(),
         "signal_enabled": _is_signal_enabled(),
         "sources": list_sources(),
         "targets": active_targets,
+    }
+
+
+@app.get("/api/check-update")
+async def check_update(client_version: str | None = Query(default=None)) -> dict[str, Any]:
+    """Compare loaded PWA version against live server version and GitHub main branch."""
+    build_sha = _get_build_sha()
+    client_outdated = bool(client_version and client_version.strip() != __version__)
+
+    latest_sha = ""
+    latest_message = ""
+    repo_has_newer = False
+    repo_check_ok = False
+    repo = os.getenv("GITHUB_REPO", "Iamwaishing/sticker-bridge").strip()
+
+    if repo:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"https://api.github.com/repos/{repo}/commits/main",
+                    headers={
+                        "Accept": "application/vnd.github+json",
+                        "User-Agent": f"StickerBridge/{__version__}",
+                    },
+                )
+                if r.status_code == 200:
+                    payload = r.json()
+                    full_sha = str(payload.get("sha") or "")
+                    latest_sha = full_sha[:7]
+                    msg = str((payload.get("commit") or {}).get("message") or "")
+                    latest_message = msg.splitlines()[0][:80] if msg else ""
+                    repo_check_ok = True
+                    if build_sha and latest_sha and build_sha != latest_sha:
+                        repo_has_newer = True
+        except Exception:
+            pass
+
+    return {
+        "current_version": __version__,
+        "build_sha": build_sha,
+        "client_version": client_version or "",
+        "client_outdated": client_outdated,
+        "repo_check_ok": repo_check_ok,
+        "repo_has_newer": repo_has_newer,
+        "latest_sha": latest_sha,
+        "latest_message": latest_message,
     }
 
 
@@ -490,14 +547,31 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(
+        STATIC_DIR / "index.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
 
 
 @app.get("/manifest.json")
 async def manifest() -> FileResponse:
-    return FileResponse(STATIC_DIR / "manifest.json", media_type="application/manifest+json")
+    return FileResponse(
+        STATIC_DIR / "manifest.json",
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/sw.js")
 async def service_worker() -> FileResponse:
-    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+async def apple_touch_icon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "apple-touch-icon.png", media_type="image/png")

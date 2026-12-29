@@ -1,5 +1,10 @@
-const CACHE_NAME = "sticker-bridge-v1";
-const STATIC_ASSETS = ["/", "/static/styles.css", "/static/app.js", "/static/icon.svg"];
+const CACHE_NAME = "sticker-bridge-v0.2.0";
+const STATIC_ASSETS = [
+  "/static/styles.css?v=0.2.0",
+  "/static/app.js?v=0.2.0",
+  "/static/apple-touch-icon.png",
+  "/static/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -21,6 +26,7 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || event.request.url.includes("/api/")) {
     return;
   }
+  // Network-first so updates take effect immediately on mobile PWA
   event.respondWith(
     fetch(event.request).catch(() => caches.match(event.request))
   );
